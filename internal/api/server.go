@@ -1,0 +1,393 @@
+package api
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"onrune/internal/engine"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+type Project struct {
+	Runtime    engine.Runtime
+	Simulation bool
+	Revision   string
+}
+type Server struct {
+	Store    Store
+	Projects map[string]Project
+	Tokens   map[string]Identity
+	streams  atomic.Int32
+}
+type view struct {
+	ID         string      `json:"id"`
+	Version    int64       `json:"version"`
+	Project    string      `json:"project"`
+	Goal       string      `json:"goal"`
+	Step       engine.Step `json:"step"`
+	Simulation bool        `json:"simulation"`
+	Approval   string      `json:"approval,omitempty"`
+	UI         []Component `json:"ui"`
+}
+type command struct {
+	Version  int64  `json:"version"`
+	Field    string `json:"field"`
+	Value    any    `json:"value"`
+	Approval string `json:"approval"`
+	Accept   *bool  `json:"accept"`
+	Goal     string `json:"goal"`
+}
+type Component struct {
+	Type    string   `json:"type"`
+	Label   string   `json:"label,omitempty"`
+	Field   string   `json:"field,omitempty"`
+	Options []string `json:"options,omitempty"`
+}
+
+var safeID = regexp.MustCompile("^[A-Za-z0-9_-]{1,96}$")
+
+func (s *Server) Handler() http.Handler {
+	r := http.NewServeMux()
+	r.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { reply(w, 200, map[string]string{"status": "ok"}) })
+	r.HandleFunc("GET /v1/projects", s.secure(s.projects))
+	r.HandleFunc("POST /v1/sessions", s.secure(s.create))
+	r.HandleFunc("GET /v1/sessions/{id}", s.secure(s.status))
+	r.HandleFunc("GET /v1/sessions/{id}/events", s.secure(s.events))
+	for _, op := range []string{"message", "advance", "approval", "goal"} {
+		r.HandleFunc("POST /v1/sessions/{id}/"+op, s.secure(func(w http.ResponseWriter, r *http.Request, id Identity) { s.change(w, r, id, op) }))
+	}
+	return r
+}
+func (s *Server) secure(f func(http.ResponseWriter, *http.Request, Identity)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || len(token) > 512 {
+			fail(w, 401, "unauthorized")
+			return
+		}
+		a := sha256.Sum256([]byte(token))
+		var who Identity
+		for k, v := range s.Tokens {
+			b := sha256.Sum256([]byte(k))
+			if subtle.ConstantTimeCompare(a[:], b[:]) == 1 {
+				who = v
+			}
+		}
+		if who.Tenant == "" || who.User == "" {
+			fail(w, 401, "unauthorized")
+			return
+		}
+		f(w, r, who)
+	}
+}
+func reply(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+func fail(w http.ResponseWriter, status int, msg string) {
+	reply(w, status, map[string]string{"error": msg})
+}
+func request(w http.ResponseWriter, r *http.Request, out any) bool {
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	d.UseNumber()
+	d.DisallowUnknownFields()
+	if e := d.Decode(out); e != nil || d.Decode(new(any)) != io.EOF {
+		fail(w, 400, "invalid JSON request")
+		return false
+	}
+	return true
+}
+func digest(v any) string {
+	b, _ := json.Marshal(v)
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+func (s *Server) projects(w http.ResponseWriter, _ *http.Request, _ Identity) {
+	type info struct {
+		Product    string   `json:"product"`
+		Goals      []string `json:"goals"`
+		Simulation bool     `json:"simulation"`
+	}
+	a := map[string]info{}
+	for k, p := range s.Projects {
+		a[k] = info{p.Runtime.Manifest.Product, p.Runtime.Manifest.GoalNames(), p.Simulation}
+	}
+	reply(w, 200, a)
+}
+func (s *Server) create(w http.ResponseWriter, r *http.Request, id Identity) {
+	var q struct {
+		Project string `json:"project"`
+		Goal    string `json:"goal"`
+	}
+	if !request(w, r, &q) {
+		return
+	}
+	k := r.Header.Get("Idempotency-Key")
+	if !safeID.MatchString(k) {
+		fail(w, 400, "idempotency key required")
+		return
+	}
+	p, ok := s.Projects[q.Project]
+	if !ok || len(p.Runtime.Manifest.Goals[q.Goal]) == 0 {
+		fail(w, 400, "unknown project or goal")
+		return
+	}
+	sid := digest([]string{id.Tenant, id.User, k})
+	v := &State{ID: sid, Project: q.Project, Revision: p.Revision, Version: 1, Session: engine.NewSession(q.Goal), Seen: map[string]string{"_create": digest(q)}}
+	e := s.Store.Create(r.Context(), id, v)
+	if errors.Is(e, ErrConflict) {
+		v, e = s.Store.Get(r.Context(), id, sid)
+		if e == nil && v.Seen["_create"] != digest(q) {
+			fail(w, 409, "creation key already used")
+			return
+		}
+	}
+	if e != nil {
+		fail(w, 503, "state unavailable")
+		return
+	}
+	s.write(w, r, id, v)
+}
+func (s *Server) get(w http.ResponseWriter, r *http.Request, id Identity) *State {
+	v, e := s.Store.Get(r.Context(), id, r.PathValue("id"))
+	if errors.Is(e, ErrMissing) {
+		fail(w, 404, "session not found")
+		return nil
+	}
+	if e != nil {
+		fail(w, 503, "state unavailable")
+		return nil
+	}
+	return v
+}
+func (s *Server) status(w http.ResponseWriter, r *http.Request, id Identity) {
+	if v := s.get(w, r, id); v != nil {
+		s.write(w, r, id, v)
+	}
+}
+func runID(v *State) string { return v.ID + "-" + strconv.FormatInt(v.Version, 10) }
+func (s *Server) snapshot(ctx context.Context, v *State) (view, error) {
+	p, ok := s.Projects[v.Project]
+	if !ok || p.Revision != v.Revision {
+		return view{}, errors.New("project revision unavailable")
+	}
+	x := view{ID: v.ID, Version: v.Version, Project: v.Project, Goal: v.Session.Goal, Simulation: p.Simulation}
+	var e error
+	switch {
+	case v.Pending:
+		x.Step.Kind = "pending"
+	case v.Failed:
+		x.Step.Kind = "review"
+	default:
+		x.Step, e = p.Runtime.Next(v.Session)
+	}
+	if x.Step.Kind == "execute" {
+		a, requires, err := p.Runtime.Prepare(ctx, v.Session, runID(v))
+		if err != nil {
+			x.Step.Kind = "denied"
+		} else if requires {
+			x.Approval = engine.Fingerprint(a)
+		}
+	}
+	x.UI = components(x)
+	return x, e
+}
+func components(x view) []Component {
+	switch x.Step.Kind {
+	case "ask":
+		f := x.Step.Component
+		if f != nil {
+			return []Component{{Type: f.Type, Label: f.Label, Field: x.Step.Field, Options: f.Options}}
+		}
+	case "execute":
+		if x.Approval != "" {
+			return []Component{{Type: "approval", Label: x.Step.Action}}
+		}
+		return []Component{{Type: "action", Label: x.Step.Action}}
+	case "complete":
+		return []Component{{Type: "preview", Label: "Goal complete"}}
+	case "review", "denied":
+		return []Component{{Type: "error", Label: "Action blocked or outcome unverified. Contact your operator."}}
+	case "pending":
+		return []Component{{Type: "progress", Label: "Saving or verifying the action."}}
+	}
+	return []Component{}
+}
+func (s *Server) write(w http.ResponseWriter, r *http.Request, _ Identity, v *State) {
+	x, e := s.snapshot(r.Context(), v)
+	if e != nil {
+		fail(w, 409, "project configuration changed or plan unavailable")
+		return
+	}
+	reply(w, 200, x)
+}
+func (s *Server) change(w http.ResponseWriter, r *http.Request, id Identity, op string) {
+	var q command
+	if !request(w, r, &q) {
+		return
+	}
+	k := r.Header.Get("Idempotency-Key")
+	if !safeID.MatchString(k) || k == "_create" {
+		fail(w, 400, "idempotency key required")
+		return
+	}
+	v := s.get(w, r, id)
+	if v == nil {
+		return
+	}
+	hash := digest([]any{op, q})
+	if saved, ok := v.Seen[k]; ok {
+		if saved != hash {
+			fail(w, 409, "key already used")
+			return
+		}
+		s.write(w, r, id, v)
+		return
+	}
+	if v.Version != q.Version || v.Pending || v.Failed {
+		fail(w, 409, "stale session or action pending review")
+		return
+	}
+	if len(v.Seen) >= 512 {
+		fail(w, 409, "session command limit reached")
+		return
+	}
+	p, ok := s.Projects[v.Project]
+	if !ok || p.Revision != v.Revision {
+		fail(w, 409, "project revision unavailable")
+		return
+	}
+	old := v.Version
+	inv := runID(v)
+	switch op {
+	case "message":
+		if e := p.Runtime.Manifest.Answer(v.Session, q.Field, q.Value); e != nil {
+			fail(w, 422, "answer does not match required field")
+			return
+		}
+	case "goal":
+		if len(p.Runtime.Manifest.Goals[q.Goal]) == 0 {
+			fail(w, 422, "unknown goal")
+			return
+		}
+		v.Session.Goal = q.Goal
+	default:
+		a, required, e := p.Runtime.Prepare(r.Context(), v.Session, inv)
+		if e != nil {
+			fail(w, 403, "action denied")
+			return
+		}
+		bound := engine.Fingerprint(a)
+		if required && (op != "approval" || q.Approval != bound || q.Accept == nil) {
+			fail(w, 409, "approval does not match current action")
+			return
+		}
+		if !required && op != "advance" {
+			fail(w, 409, "unexpected approval")
+			return
+		}
+		if !required || *q.Accept {
+			v.Pending = true
+		}
+	}
+	v.Version++
+	v.Seen[k] = hash
+	if e := s.Store.Save(r.Context(), id, v, old); e != nil {
+		if errors.Is(e, ErrConflict) {
+			fail(w, 409, "version conflict")
+		} else {
+			fail(w, 503, "state unavailable")
+		}
+		return
+	}
+	if v.Pending {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 25*time.Second)
+		e := p.Runtime.Run(ctx, v.Session, inv, engine.Approval{Bound: q.Approval})
+		cancel()
+		v.Pending = false
+		v.Failed = e != nil
+		v.Version++
+		finalize, stop := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+		defer stop()
+		if e := s.Store.Save(finalize, id, v, old+1); e != nil {
+			fail(w, 503, "outcome pending operator review")
+			return
+		}
+	}
+	s.write(w, r, id, v)
+}
+func (s *Server) events(w http.ResponseWriter, r *http.Request, id Identity) {
+	if s.streams.Add(1) > 128 {
+		s.streams.Add(-1)
+		fail(w, 429, "too many streams")
+		return
+	}
+	defer s.streams.Add(-1)
+	v := s.get(w, r, id)
+	if v == nil {
+		return
+	}
+	f, ok := w.(http.Flusher)
+	if !ok {
+		fail(w, 500, "stream unsupported")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(200)
+	last := int64(0)
+	emit := func(v *State) bool {
+		x, e := s.snapshot(r.Context(), v)
+		if e != nil {
+			return false
+		}
+		b, e := json.Marshal(x)
+		if e != nil {
+			return false
+		}
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Second))
+		_, e = fmt.Fprintf(w, "id: %d\nevent: session\ndata: %s\n\n", v.Version, b)
+		if e != nil {
+			return false
+		}
+		f.Flush()
+		last = v.Version
+		return true
+	}
+	if !emit(v) {
+		return
+	}
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	until := time.NewTimer(55 * time.Second)
+	defer until.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-until.C:
+			return
+		case <-ticker.C:
+			v, e := s.Store.Get(r.Context(), id, v.ID)
+			if e != nil {
+				return
+			}
+			if v.Version != last && !emit(v) {
+				return
+			}
+		}
+	}
+}

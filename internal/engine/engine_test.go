@@ -1,7 +1,10 @@
 package engine
 
 import (
+	"context"
+	"errors"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -72,4 +75,44 @@ func TestCycle(t *testing.T) {
 	if e == nil {
 		t.Fatal("cycle undetected")
 	}
+}
+
+func TestVersionedYAMLAndCycle(t *testing.T) {
+	m, err := Load(strings.NewReader("version: 1\nproduct: Sample\ngoals: {ready: [output]}\noutputs: {output: {type: boolean}}\ncapabilities: [{id: prepare, produces: [output]}]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewSession("ready")
+	if err := m.Record(s, "prepare", false, map[string]any{"output": "bad"}); err == nil || len(s.Facts) != 0 {
+		t.Fatal("invalid output committed")
+	}
+	m.Capabilities[0].Requires = []string{"output"}
+	if m.Validate() == nil {
+		t.Fatal("cycle accepted at load")
+	}
+}
+func TestRuntimeGates(t *testing.T) {
+	m := fixture(t)
+	s := NewSession("workspace_ready")
+	_ = m.Answer(s, "company", "Example")
+	d := Demo{m}
+	r := Runtime{Manifest: m, Executor: d, Verifier: d}
+	if !errors.Is(r.Run(context.Background(), s, "one", Approval{}), ErrDenied) {
+		t.Fatal("default allow")
+	}
+	r.Policy = Allowlist{"workspace.create": true}
+	r.Verifier = badVerifier{}
+	if err := r.Run(context.Background(), s, "one", Approval{}); err == nil || s.Done["workspace.create"] {
+		t.Fatal("unverified action committed")
+	}
+	r.Verifier = d
+	if err := r.Run(context.Background(), s, "one", Approval{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type badVerifier struct{}
+
+func (badVerifier) Verify(context.Context, Invocation, map[string]any) (map[string]any, error) {
+	return nil, errors.New("not found")
 }
