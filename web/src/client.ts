@@ -1,6 +1,7 @@
 import {parseEvent} from './events.mjs'
-export type Component = {type:string,label?:string,field?:string,options?:string[],summary?:Record<string,unknown>}
+export type Component = {assist?:boolean,type:string,label?:string,field?:string,options?:string[],summary?:Record<string,unknown>}
 export type Session = {id:string,project:string,goal:string,version:number,simulation:boolean,approval?:string,ui:Component[]}
+export type Proposal = {status:'candidate'|'no_suggestion',field:string,version:number,value:unknown}
 export type Projects = Record<string,{product:string,goals:string[],simulation:boolean}>
 export class Client {
  constructor(readonly token:string,readonly base=''){}

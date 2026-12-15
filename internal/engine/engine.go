@@ -15,6 +15,7 @@ type Field struct {
 	Label   string   `json:"label"`
 	Options []string `json:"options,omitempty" yaml:"options,omitempty"`
 	Type    string   `json:"type"`
+	Assist  bool     `json:"assist,omitempty" yaml:"assist,omitempty"`
 }
 type Capability struct {
 	ID       string   `json:"id"`
@@ -355,3 +356,6 @@ func validValue(f Field, v any) bool {
 	}
 	return false
 }
+
+// Accepts reports which values the deterministic engine will accept for this field.
+func (f Field) Accepts(v any) bool { return validValue(f, v) }

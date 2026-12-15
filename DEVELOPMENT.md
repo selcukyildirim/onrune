@@ -21,7 +21,7 @@ Baseline: inspected AGENTS.md and README.md, pinned the original GitHub commit, 
 - Run disaster recovery, multi-instance action/race and egress policy exercises. An interrupted real write is intentionally held for operator review. The operator can now verify a durable receipt for a provisioned REST binding. No automatic reconciliation worker or reset-and-retry path is implemented.
 - Provision short-lived identity externally before permitting browser use beyond a trusted deployment. Current bootstrap uses operator-issued bearer tokens. No OIDC, expiry/rotation API, SSO, per-project role editor or cross-origin embed supported.
 - Proof against each real provider: non-idempotent timeout, stale/read-after-write result, actual permissions and verified mock/real contract. Current adapters are intentionally scoped to JSON POST and structured MCP tools; no MCP compatibility certification.
-- Use a paid pilot or production-equivalent test before calling the platform production-ready. An optional LLM provider is not shipped; the interaction works without a model. A2UI/AG-UI adapters are not included.
+- Use a paid pilot or production-equivalent test before calling the platform production-ready. An optional field-suggestion provider is shipped; the deterministic interaction still works without a model. A2UI/AG-UI adapters are not included.
 
 Dependency audit at build time: web reported zero advisories; static docs dependencies reported six moderate advisory entries (direct and transitive). Review before publishing; no high or critical npm findings remained.
 
@@ -41,3 +41,8 @@ GitHub Actions: the first full [branch run](https://github.com/selcukyildirim/on
 - An approved action now persists its operation ID and exact invocation fingerprint before dispatch. After an uncertain REST write, a tenant admin can inspect a limited status view and fetch a provider receipt from a separately configured GET endpoint. Missing or mismatched evidence cannot update facts. A version check and CAS prevent competing finalizers from recording another result.
 - The PostgreSQL test commits to a local synthetic provider, drops the original HTTP reply, reopens through a second API instance, rejects a missing receipt and a wrong fingerprint, and verifies the matching receipt with one total write. Cross-tenant and non-admin access are refused. Repeated reconciliation does not call the provider again. Vue type check, production build and frontend tests passed.
 - The configured provider must persist the operation identity and fingerprint with the write; this is not a generic repair path for older sessions, routes with incomplete evidence, or MCP. CI runner, Docker and Pages are outside this change.
+
+## Optional model assistance
+
+- Added a provider interface and fixed-endpoint chat completions adapter. Explicit tenant, per-field opt-in and user consent gate requests; only the active field and fresh user text are sent. No state is saved on the suggestion path. The existing input and approval endpoints retain authority.
+- Tests cover limited outbound context, no forwarded credentials in prompts, rejected redirects and ambiguous/malformed results. API tests cover tenant isolation, consent, opted-out or wrong fields, typed suggestions, race with an already-saved answer, and refusal to use a suggestion as approval. The browser smoke uses a local mock model, not a live hosted provider.

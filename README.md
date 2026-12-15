@@ -47,6 +47,16 @@ Embed under the same origin (use a reverse proxy if the app is hosted separately
 
 The SDK uses origin- and frame-checked messaging and keeps credentials out of URLs and storage. Do not embed on an origin that runs untrusted scripts.
 
+## Optional model-assisted answers
+
+The application runs without a model. To test the [Ollama-compatible chat completions contract](https://docs.ollama.com/api/openai-compatibility), select an installed local model and run:
+
+    go run ./cmd/onrune-server -demo -web web/dist -manifest examples/data-platform.yaml -assist-endpoint http://127.0.0.1:11434/v1/chat/completions -assist-local-http -assist-model YOUR_MODEL -assist-tenant demo
+
+Operators opt in individual non-sensitive manifest fields with assist: true. The sample permits the source-type field. The user expressly chooses to send the current answer, reviews the suggestion, and selects “Use this answer” to save it. Typed answers remain available. Only the active ask's label, type, choices and new text reach the model; no session history, workspace facts, action arguments, or server-held credentials are included. Provider-facing requests use ONRUNE_ASSIST_TOKEN as an optional Bearer header, not prompt content. Use an operator-controlled HTTPS endpoint for remote providers; loopback HTTP requires an explicit flag. Browser chat credentials are unrelated to provider credentials.
+
+POST /v1/sessions/{id}/suggest takes version, field, text and consent: true. It is read-only. Results are discarded if the session changes or the value is invalid; neither the model nor this route can approve or invoke an action. The configured tenant is the only tenant allowed to use it. The per-process limits are eight in-flight and thirty model requests per minute, with one eight-second attempt per request. The model provider may retain submitted text under its own policy; do not opt in passwords, secrets, or confidential fields to an unapproved endpoint.
+
 ## Real integrations
 
 Turn off -demo. Set PostgreSQL, then pass -integrations config.json and -integration-tenant YOUR_TENANT. Bind each approved manifest capability to exact operator-controlled endpoints. Real capabilities must declare approval: true. Store tokens in server environment variables referenced via auth_env. Config changes invalidate an already-open session's pinned project revision; reconcile pending sessions before a rollout.

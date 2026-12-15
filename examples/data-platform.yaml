@@ -2,7 +2,7 @@ version: 1
 product: Example Data Platform (simulation)
 fields:
   workspace_name: {label: Workspace name, type: string}
-  source_type: {label: Source type, type: select, options: [CSV, Events]}
+  source_type: {label: Source type, type: select, options: [CSV, Events], assist: true}
   channels: {label: Choose destinations, type: multi-select, options: [Email, Web]}
 outputs:
   workspace_id: {type: string}

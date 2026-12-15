@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"onrune/internal/api"
+	"onrune/internal/assist"
 	"onrune/internal/engine"
 	"onrune/internal/integration"
 	"onrune/internal/postgres"
@@ -30,6 +31,10 @@ func main() {
 	local := flag.Bool("local-http-integrations", false, "allow loopback HTTP integration targets for development")
 	migrate := flag.Bool("migrate", false, "apply PostgreSQL migrations and exit")
 	probe := flag.String("probe", "", "exit after checking a local HTTP readiness URL")
+	assistEndpoint := flag.String("assist-endpoint", "", "optional chat completions URL")
+	assistModel := flag.String("assist-model", "", "model for optional field suggestions")
+	assistTenant := flag.String("assist-tenant", "", "only this tenant can request model suggestions")
+	assistLocal := flag.Bool("assist-local-http", false, "allow an explicit loopback HTTP model")
 	flag.Parse()
 	if *probe != "" {
 		c := http.Client{Timeout: 3 * time.Second}
@@ -145,7 +150,16 @@ func main() {
 		h.Write([]byte(":simulated"))
 	}
 
-	apiHandler := (&api.Server{Store: store, Ready: ready, Projects: map[string]api.Project{"default": {Tenant: *tenant, Runtime: rt, Revision: hex.EncodeToString(h.Sum(nil)), Simulation: *sim}}, Tokens: tokens}).Handler()
+	var assistance *api.Assistance
+	if *assistEndpoint != "" || *assistModel != "" || *assistTenant != "" || *assistLocal {
+		p := assist.Compatible{Endpoint: *assistEndpoint, Model: *assistModel, Token: os.Getenv("ONRUNE_ASSIST_TOKEN"), AllowLoopbackHTTP: *assistLocal}
+		if *assistTenant == "" || p.Validate() != nil {
+			log.Fatal("invalid field-assistance configuration")
+		}
+		assistance = &api.Assistance{Tenant: *assistTenant, Provider: p}
+	}
+
+	apiHandler := (&api.Server{Store: store, Assistance: assistance, Ready: ready, Projects: map[string]api.Project{"default": {Tenant: *tenant, Runtime: rt, Revision: hex.EncodeToString(h.Sum(nil)), Simulation: *sim}}, Tokens: tokens}).Handler()
 	routes := http.NewServeMux()
 	routes.Handle("/v1/", apiHandler)
 	routes.Handle("/healthz", apiHandler)

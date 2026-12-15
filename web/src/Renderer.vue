@@ -16,9 +16,9 @@ function submit(){
  <form v-if="fields.includes(type)" @submit.prevent="submit">
   <label>{{component.label}}
    <input v-if="type==='string'||type==='integer'" v-model="value" :type="type==='integer'?'number':'text'" required maxlength="16384">
-   <select v-else-if="type==='boolean'" v-model="value" required><option value="" disabled>Choose</option><option value="true">Yes</option><option value="false">No</option></select>
-   <select v-else-if="type==='select'" v-model="value" required><option value="" disabled>Choose</option><option v-for="o in component.options" :key="o">{{o}}</option></select>
-   <select v-else v-model="selected" multiple required><option v-for="o in component.options" :key="o">{{o}}</option></select>
+   <select :aria-label="component.label" v-else-if="type==='boolean'" v-model="value" required><option value="" disabled>Choose</option><option value="true">Yes</option><option value="false">No</option></select>
+   <select :aria-label="component.label" v-else-if="type==='select'" v-model="value" required><option value="" disabled>Choose</option><option v-for="o in component.options" :key="o">{{o}}</option></select>
+   <select :aria-label="component.label" v-else v-model="selected" multiple required><option v-for="o in component.options" :key="o">{{o}}</option></select>
   </label><button :disabled="busy">Send</button>
  </form>
  <div v-else-if="type==='approval'"><p>Approve {{component.label}}?</p><dl v-if="component.summary"><template v-for="(value,key) in component.summary" :key="key"><dt>{{key}}</dt><dd>{{value}}</dd></template></dl><button :disabled="busy" @click="out('approval',true)">Approve</button> <button :disabled="busy" @click="out('approval',false)">Decline</button></div>

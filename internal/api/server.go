@@ -26,11 +26,12 @@ type Project struct {
 	Revision   string
 }
 type Server struct {
-	Ready    func(context.Context) error
-	Store    Store
-	Projects map[string]Project
-	Tokens   map[string]Identity
-	streams  atomic.Int32
+	Assistance *Assistance
+	Ready      func(context.Context) error
+	Store      Store
+	Projects   map[string]Project
+	Tokens     map[string]Identity
+	streams    atomic.Int32
 }
 type view struct {
 	ID         string      `json:"id"`
@@ -51,6 +52,7 @@ type command struct {
 	Goal     string `json:"goal"`
 }
 type Component struct {
+	Assist  bool           `json:"assist,omitempty"`
 	Summary map[string]any `json:"summary,omitempty"`
 	Type    string         `json:"type"`
 	Label   string         `json:"label,omitempty"`
@@ -81,6 +83,7 @@ func (s *Server) Handler() http.Handler {
 	r.HandleFunc("POST /v1/sessions", s.secure(s.create))
 	r.HandleFunc("GET /v1/sessions/{id}", s.secure(s.status))
 	r.HandleFunc("GET /v1/sessions/{id}/events", s.secure(s.events))
+	r.HandleFunc("POST /v1/sessions/{id}/suggest", s.secure(s.suggest))
 	for _, op := range []string{"message", "advance", "approval", "goal", "resume", "pause"} {
 		r.HandleFunc("POST /v1/sessions/{id}/"+op, s.secure(func(w http.ResponseWriter, r *http.Request, id Identity) { s.change(w, r, id, op) }))
 	}
@@ -204,7 +207,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request, id Identity) {
 	}
 }
 func runID(v *State) string { return v.ID + "-" + strconv.FormatInt(v.Version, 10) }
-func (s *Server) snapshot(ctx context.Context, v *State) (view, error) {
+func (s *Server) snapshot(ctx context.Context, v *State, id Identity) (view, error) {
 	p, ok := s.Projects[v.Project]
 	if !ok || p.Revision != v.Revision {
 		return view{}, errors.New("project revision unavailable")
@@ -232,6 +235,9 @@ func (s *Server) snapshot(ctx context.Context, v *State) (view, error) {
 		}
 	}
 	x.UI = components(x)
+	if x.Step.Kind == "ask" && x.Step.Component != nil && x.Step.Component.Assist && s.Assistance.enabled(id) && len(x.UI) > 0 {
+		x.UI[0].Assist = true
+	}
 	if x.Approval != "" && len(x.UI) > 0 {
 		x.UI[0].Summary = args
 	}
@@ -260,8 +266,8 @@ func components(x view) []Component {
 	}
 	return []Component{}
 }
-func (s *Server) write(w http.ResponseWriter, r *http.Request, _ Identity, v *State) {
-	x, e := s.snapshot(r.Context(), v)
+func (s *Server) write(w http.ResponseWriter, r *http.Request, id Identity, v *State) {
+	x, e := s.snapshot(r.Context(), v, id)
 	if e != nil {
 		fail(w, 409, "project configuration changed or plan unavailable")
 		return
@@ -402,7 +408,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, id Identity) {
 	w.WriteHeader(200)
 	last := int64(0)
 	emit := func(v *State) bool {
-		x, e := s.snapshot(r.Context(), v)
+		x, e := s.snapshot(r.Context(), v, id)
 		if e != nil {
 			return false
 		}
