@@ -1,0 +1,26 @@
+# Development
+
+Milestones are ordered by dependency. “Implemented” refers to source code, not a deployment or compatibility certification.
+
+| # | Milestone | Implemented | Checks |
+|---|---|---|---|
+| 1 | LLM-independent runtime | Versioned JSON/YAML manifests, legacy example support, type/cycle/depth validation, bounded deterministic planning, explicit policy and execution/verification interfaces | Go engine tests; both CRM goals; alternate YAML goal with selects |
+| 2 | Go REST/SSE | Authenticated project/session endpoints, pause/resume/goal changes, CAS, request deduplication, argument-bound approval, SSE snapshots | Go HTTP flow, authorization, duplicate key and forged approval checks; SSE frame check |
+| 3 | Vue 3 interface | Responsive conversational view, auth, start/resume, typed answers, approvals, live status | Type check, Vite build, parser test and mobile Chromium walkthrough |
+| 4 | Generative UI | Schema-driven component projection, allowlisted Vue renderer and typed choice controls; no generated executable UI | Go snapshot/flow tests and frontend build |
+| 5 | OpenAPI/MCP | OpenAPI discovery for human review, bounded REST bridge, MCP Streamable HTTP subset, audited action boundaries and read-back | Mock HTTP read-back, denied target, mismatch, MCP negotiate/call/SSE and OpenAPI import |
+| 6 | PostgreSQL | Explicit migration, tenant/user scoped reads, transactional CAS and transition audit, durable pending marker before execution | PostgreSQL 17.12: migration twice, a second connection sees pending state, stale write and cross-user access rejected |
+| 7 | Studio/SDK | Admin draft validation, normalized JSON export, OpenAPI candidates; same-origin iframe SDK | Admin-only API test; Chromium validation, reload/resume and iframe handshake passed |
+| 8 | Docker/Pages | Multi-stage image, Compose, CI, static Astro/Starlight docs and manual Pages workflow | Astro docs and simulator build; Docker daemon and live Pages not verified in development environment |
+
+Baseline: inspected AGENTS.md and README.md, pinned the original GitHub commit, recovered the absent CLI from the shipped starter, and ran all baseline tests before editing.
+
+## Pending production gates
+
+- Enable and verify CI on the target private repository, build/run the container on the target host and verify an authorized Pages deployment. Do not change repository visibility without owner approval.
+- Run disaster recovery, multi-instance action/race and egress policy exercises. An interrupted real write is intentionally held for operator review. No automatic reconciliation worker, replay ledger, or operator recovery screen is implemented.
+- Provision short-lived identity externally before permitting browser use beyond a trusted deployment. Current bootstrap uses operator-issued bearer tokens. No OIDC, expiry/rotation API, SSO, per-project role editor or cross-origin embed supported.
+- Proof against each real provider: non-idempotent timeout, stale/read-after-write result, actual permissions and verified mock/real contract. Current adapters are intentionally scoped to JSON POST and structured MCP tools; no MCP compatibility certification.
+- Use a paid pilot or production-equivalent test before calling the platform production-ready. An optional LLM provider is not shipped; the interaction works without a model. A2UI/AG-UI adapters are not included.
+
+Dependency audit at build time: web reported zero advisories; static docs dependencies reported six moderate advisory entries (direct and transitive). Review before publishing; no high or critical npm findings remained.

@@ -24,6 +24,7 @@ type State struct {
 	Version  int64
 	Session  *engine.Session
 	Pending  bool
+	Paused   bool
 	Failed   bool
 	Seen     map[string]string
 }

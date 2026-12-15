@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"onrune/internal/engine"
+	"onrune/internal/integration"
 	"regexp"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 )
 
 type Project struct {
+	Tenant     string
 	Runtime    engine.Runtime
 	Simulation bool
 	Revision   string
@@ -48,10 +50,11 @@ type command struct {
 	Goal     string `json:"goal"`
 }
 type Component struct {
-	Type    string   `json:"type"`
-	Label   string   `json:"label,omitempty"`
-	Field   string   `json:"field,omitempty"`
-	Options []string `json:"options,omitempty"`
+	Summary map[string]any `json:"summary,omitempty"`
+	Type    string         `json:"type"`
+	Label   string         `json:"label,omitempty"`
+	Field   string         `json:"field,omitempty"`
+	Options []string       `json:"options,omitempty"`
 }
 
 var safeID = regexp.MustCompile("^[A-Za-z0-9_-]{1,96}$")
@@ -60,10 +63,12 @@ func (s *Server) Handler() http.Handler {
 	r := http.NewServeMux()
 	r.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { reply(w, 200, map[string]string{"status": "ok"}) })
 	r.HandleFunc("GET /v1/projects", s.secure(s.projects))
+	r.HandleFunc("POST /v1/studio/validate", s.secure(s.validateDraft))
+	r.HandleFunc("POST /v1/studio/openapi", s.secure(s.importDraft))
 	r.HandleFunc("POST /v1/sessions", s.secure(s.create))
 	r.HandleFunc("GET /v1/sessions/{id}", s.secure(s.status))
 	r.HandleFunc("GET /v1/sessions/{id}/events", s.secure(s.events))
-	for _, op := range []string{"message", "advance", "approval", "goal"} {
+	for _, op := range []string{"message", "advance", "approval", "goal", "resume", "pause"} {
 		r.HandleFunc("POST /v1/sessions/{id}/"+op, s.secure(func(w http.ResponseWriter, r *http.Request, id Identity) { s.change(w, r, id, op) }))
 	}
 	return r
@@ -115,7 +120,7 @@ func digest(v any) string {
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }
-func (s *Server) projects(w http.ResponseWriter, _ *http.Request, _ Identity) {
+func (s *Server) projects(w http.ResponseWriter, _ *http.Request, id Identity) {
 	type info struct {
 		Product    string   `json:"product"`
 		Goals      []string `json:"goals"`
@@ -123,6 +128,9 @@ func (s *Server) projects(w http.ResponseWriter, _ *http.Request, _ Identity) {
 	}
 	a := map[string]info{}
 	for k, p := range s.Projects {
+		if p.Tenant != "" && p.Tenant != id.Tenant {
+			continue
+		}
 		a[k] = info{p.Runtime.Manifest.Product, p.Runtime.Manifest.GoalNames(), p.Simulation}
 	}
 	reply(w, 200, a)
@@ -141,7 +149,7 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request, id Identity) {
 		return
 	}
 	p, ok := s.Projects[q.Project]
-	if !ok || len(p.Runtime.Manifest.Goals[q.Goal]) == 0 {
+	if !ok || (p.Tenant != "" && p.Tenant != id.Tenant) || len(p.Runtime.Manifest.Goals[q.Goal]) == 0 {
 		fail(w, 400, "unknown project or goal")
 		return
 	}
@@ -171,6 +179,10 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request, id Identity) *State
 		fail(w, 503, "state unavailable")
 		return nil
 	}
+	if p := s.Projects[v.Project]; p.Tenant != "" && p.Tenant != id.Tenant {
+		fail(w, 404, "session not found")
+		return nil
+	}
 	return v
 }
 func (s *Server) status(w http.ResponseWriter, r *http.Request, id Identity) {
@@ -186,11 +198,14 @@ func (s *Server) snapshot(ctx context.Context, v *State) (view, error) {
 	}
 	x := view{ID: v.ID, Version: v.Version, Project: v.Project, Goal: v.Session.Goal, Simulation: p.Simulation}
 	var e error
+	var args map[string]any
 	switch {
 	case v.Pending:
 		x.Step.Kind = "pending"
 	case v.Failed:
 		x.Step.Kind = "review"
+	case v.Paused:
+		x.Step.Kind = "paused"
 	default:
 		x.Step, e = p.Runtime.Next(v.Session)
 	}
@@ -200,9 +215,13 @@ func (s *Server) snapshot(ctx context.Context, v *State) (view, error) {
 			x.Step.Kind = "denied"
 		} else if requires {
 			x.Approval = engine.Fingerprint(a)
+			args = a.Args
 		}
 	}
 	x.UI = components(x)
+	if x.Approval != "" && len(x.UI) > 0 {
+		x.UI[0].Summary = args
+	}
 	return x, e
 }
 func components(x view) []Component {
@@ -221,6 +240,8 @@ func components(x view) []Component {
 		return []Component{{Type: "preview", Label: "Goal complete"}}
 	case "review", "denied":
 		return []Component{{Type: "error", Label: "Action blocked or outcome unverified. Contact your operator."}}
+	case "paused":
+		return []Component{{Type: "resume", Label: "Onboarding paused."}}
 	case "pending":
 		return []Component{{Type: "progress", Label: "Saving or verifying the action."}}
 	}
@@ -265,6 +286,10 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request, id Identity, op 
 		fail(w, 409, "session command limit reached")
 		return
 	}
+	if v.Paused && op != "resume" {
+		fail(w, 409, "session paused")
+		return
+	}
 	p, ok := s.Projects[v.Project]
 	if !ok || p.Revision != v.Revision {
 		fail(w, 409, "project revision unavailable")
@@ -273,6 +298,14 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request, id Identity, op 
 	old := v.Version
 	inv := runID(v)
 	switch op {
+	case "pause":
+		v.Paused = true
+	case "resume":
+		if !v.Paused {
+			fail(w, 409, "session is not paused")
+			return
+		}
+		v.Paused = false
 	case "message":
 		if e := p.Runtime.Manifest.Answer(v.Session, q.Field, q.Value); e != nil {
 			fail(w, 422, "answer does not match required field")
@@ -301,6 +334,8 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request, id Identity, op 
 		}
 		if !required || *q.Accept {
 			v.Pending = true
+		} else {
+			v.Paused = true
 		}
 	}
 	v.Version++
@@ -390,4 +425,37 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, id Identity) {
 			}
 		}
 	}
+}
+
+func (s *Server) validateDraft(w http.ResponseWriter, r *http.Request, id Identity) {
+	if !id.Admin {
+		fail(w, 403, "studio requires admin access")
+		return
+	}
+	var req struct{ Manifest string }
+	if !request(w, r, &req) {
+		return
+	}
+	m, e := engine.Load(strings.NewReader(req.Manifest))
+	if e != nil {
+		fail(w, 422, e.Error())
+		return
+	}
+	reply(w, 200, map[string]any{"product": m.Product, "goals": m.GoalNames(), "manifest": m})
+}
+func (s *Server) importDraft(w http.ResponseWriter, r *http.Request, id Identity) {
+	if !id.Admin {
+		fail(w, 403, "studio requires admin access")
+		return
+	}
+	var req struct{ Document string }
+	if !request(w, r, &req) {
+		return
+	}
+	c, e := integration.Import(strings.NewReader(req.Document))
+	if e != nil {
+		fail(w, 422, e.Error())
+		return
+	}
+	reply(w, 200, map[string]any{"candidates": c})
 }

@@ -2,32 +2,76 @@
 
 **Define goals, not screens.**
 
-An Apache-2.0, self-hosted engine for goal-driven product onboarding. This is a pre-alpha starter, not a production-ready agent platform.
+Apache-2.0, self-hosted onboarding from goals, typed facts, capabilities and policy. No LLM is required. Core and UI contain no product-specific flow; the example manifests are replaceable. This is a release candidate, not a production deployment.
 
-## Quick start
+## Run locally
 
-Requires Go 1.23+. No dependencies outside the standard library.
+Go 1.25+, Node 24 for the UI/site. The CLI demo makes no product API calls.
 
-```sh
-go test ./...
-go run ./cmd/onrune validate examples/crm.json
-go run ./cmd/onrune demo examples/crm.json sales_ready
-```
+    go test ./...
+    go run ./cmd/onrune validate examples/crm.json
+    go run ./cmd/onrune validate examples/data-platform.yaml
+    printf 'Acme\n3\ny\n' | go run ./cmd/onrune demo examples/crm.json sales_ready
+    printf 'Acme\n' | go run ./cmd/onrune demo examples/crm.json workspace_ready
 
-The CLI asks only for facts required by the selected goal, requests approval where declared, and records simulated action outputs. It never calls external product APIs. Try `workspace_ready` to see a shorter dynamically derived flow.
+Build and run the same-origin web demo:
 
-## Architecture
+    (cd web && npm ci && npm test && npm run build)
+    export ONRUNE_TOKENS='{"replace-with-at-least-32-random-characters":{"tenant":"demo","user":"operator","admin":true}}'
+    go run ./cmd/onrune-server -demo -web web/dist
 
-A JSON manifest declares input fields, capabilities, dependencies and desired output facts. The deterministic planner resolves missing facts recursively. The runtime validates user answers and only records the currently permitted action's outputs, after approval where required. Output facts in this demo represent simulation results; real integration must verify them against the product API.
+Open http://127.0.0.1:8080 and enter the token (the key, not the JSON). Use a freshly generated random token for actual deployments; the snippet is for loopback only. Pass -manifest examples/data-platform.yaml to try a different vertical without editing the code. With no database configured, sessions are in memory and disappear at restart.
 
-See [AGENTS.md](AGENTS.md) for the implementation backlog and constraints.
+## Persistent self-hosting
 
-## Status
+Set ONRUNE_DATABASE_URL to a PostgreSQL URL, then run go run ./cmd/onrune-server -migrate before starting the server. Use an operator migration role and restrict the application role to DML on the session and audit tables. Enable authenticated TLS for remote database connections. To run the Docker Compose **simulation**:
 
-Implemented: manifest parser, dependency planning, typed input, approval checks, simulated executor, CLI, unit tests.
+    export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+    TOKEN="$(openssl rand -hex 32)"
+    export ONRUNE_TOKENS="{\"$TOKEN\":{\"tenant\":\"demo\",\"user\":\"operator\",\"admin\":true}}"
+    docker compose up --build -d
 
-Not yet implemented: LLM conversation, HTTP/SSE gateway, Vue renderer, durable sessions, REST/MCP adapters, tenant authorization, real verification, OpenAPI import, Studio, production website.
+Compose binds the app to loopback and does not expose the database port. Set up HTTPS on your reverse proxy before exposing any real deployment. Make a database backup and exercise restore, token rotation and pending-action reconciliation first.
+
+## API and client
+
+Authenticate with Authorization: Bearer TOKEN. The server binds tenant/user from its credential configuration; identifiers in client JSON cannot override identity. GET /v1/projects lists available goals. POST /v1/sessions takes project and goal. GET /v1/sessions/{id} resumes the view; GET /v1/sessions/{id}/events is the authenticated SSE snapshot stream. Reconnect gets the latest snapshot, not historical replay. Mutations under /v1/sessions/{id}/ use POST, a fresh Idempotency-Key per distinct intent, and the current version. Endpoints: message ({field,value}), advance, approval ({approval,accept}), goal ({goal}), pause and resume. Retry the same completed intent only with its original body/key. Unknown execution outcomes are blocked, not automatically retried.
+
+Studio is operator-only. Validate/edit/export JSON or YAML, and review operations from OpenAPI 3 JSON/YAML. It never publishes a draft or enables a discovered operation. The manifest contract and schema are in [schemas/manifest-v1.json](schemas/manifest-v1.json); runtime validation additionally rejects invalid dependency graphs. The Studio is a draft editor, not a multi-user registry.
+
+Embed under the same origin (use a reverse proxy if the app is hosted separately). For the supplied root deployment, pass an existing authenticated user's credential, never a shared admin token:
+
+    import { mountOnrune } from '/onrune-sdk.js'
+    const widget = mountOnrune(document.querySelector('#onboarding'), { token })
+    // widget.destroy() removes the iframe.
+
+The SDK uses origin- and frame-checked messaging and keeps credentials out of URLs and storage. Do not embed on an origin that runs untrusted scripts.
+
+## Real integrations
+
+Turn off -demo. Set PostgreSQL, then pass -integrations config.json and -integration-tenant YOUR_TENANT. Bind each approved manifest capability to exact operator-controlled endpoints. Real capabilities must declare approval: true. Store tokens in server environment variables referenced via auth_env. Config changes invalidate an already-open session's pinned project revision; reconcile pending sessions before a rollout.
+
+    {
+      "origins": ["https://integration.example"],
+      "bindings": {
+        "resource.create": {
+          "execute": {"protocol":"rest","url":"https://integration.example/write","auth_env":"PRODUCT_TOKEN","idempotent":true},
+          "verify": {"protocol":"rest","url":"https://integration.example/read-back","auth_env":"PRODUCT_TOKEN"}
+        }
+      }
+    }
+
+REST calls use a JSON POST contract. Execution receives the capability arguments; verification receives args and claimed_outputs and must query the downstream source and return its independently observed output object. Use a wrapper for APIs with a different contract; importing OpenAPI does not generate an arbitrary client. Set idempotent only when the downstream API documents support for that key. MCP supports explicitly mapped Streamable HTTP tools, protocol 2025-06-18, with JSON or SSE responses and structuredContent. Use separate write and read-back tools, not echo endpoints. Unknown output or mismatched read-back cannot complete the goal. Restrict egress at the network layer if tenant data is sensitive. Do not put secrets in manifests, session facts, approval previews, or model prompts.
+
+## Verification and deployment
+
+    go vet ./...
+    go test -race -count=1 ./...
+    (cd web && npm ci && npm test && npm run build)
+    (cd site && npm ci && npm run build)
+
+Set ONRUNE_TEST_DATABASE_URL to a disposable database to run the PostgreSQL test. The optional scripts/browser-smoke.mjs requires Playwright with Chromium and a disposable demo admin token via ONRUNE_TEST_TOKEN. Use ONRUNE_TEST_ORIGIN for a non-default origin. GitHub Pages builds only the static Astro/Starlight docs; after explicitly enabling Pages on an authorized repository, run the manual workflow from main. It never publishes the backend. See [DEVELOPMENT.md](DEVELOPMENT.md) for gates and [SECURITY.md](SECURITY.md) for operational limits.
 
 ## License
 
-Apache-2.0. See LICENSE.
+[Apache-2.0](LICENSE).

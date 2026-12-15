@@ -3,13 +3,16 @@ package api
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"onrune/internal/engine"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -96,4 +99,40 @@ func TestSessionFlowAndIsolation(t *testing.T) {
 	if !strings.HasPrefix(sc.Text(), "data: ") || !strings.Contains(sc.Text(), "complete") {
 		t.Fatal(sc.Text())
 	}
+}
+
+func TestStudioRequiresAdmin(t *testing.T) {
+	s := demoServer(t)
+	defer s.Close()
+	call(t, s, "own", "POST", "/v1/studio/validate", "", `{"manifest":"{}"}`, 403)
+}
+
+type lostReply struct{ n atomic.Int32 }
+
+func (l *lostReply) Execute(_ context.Context, _ engine.Invocation) (map[string]any, error) {
+	l.n.Add(1)
+	return nil, errors.New("synthetic lost reply")
+}
+func (l *lostReply) Verify(_ context.Context, _ engine.Invocation, _ map[string]any) (map[string]any, error) {
+	return nil, errors.New("verification cannot proceed")
+}
+func TestUnknownOutcomeNeverRetried(t *testing.T) {
+	m := engine.Manifest{Product: "Synthetic", Goals: map[string][]string{"ready": {"result"}},
+		Capabilities: []engine.Capability{{ID: "write", Produces: []string{"result"}, Approval: true}}}
+	adapter := &lostReply{}
+	rt := engine.Runtime{Manifest: m, Policy: engine.Allowlist{"write": true}, Executor: adapter, Verifier: adapter}
+	s := httptest.NewServer((&Server{Store: NewMemory(), Projects: map[string]Project{"default": {Runtime: rt}}, Tokens: map[string]Identity{"own": {"a", "u", false}}}).Handler())
+	defer s.Close()
+	v := call(t, s, "own", "POST", "/v1/sessions", "new", `{"project":"default","goal":"ready"}`, 200)
+	path := "/v1/sessions/" + v.ID + "/approval"
+	body := fmt.Sprintf(`{"version":1,"approval":%q,"accept":true}`, v.Approval)
+	v = call(t, s, "own", "POST", path, "try", body, 200)
+	if v.Step.Kind != "review" {
+		t.Fatal(v)
+	}
+	v = call(t, s, "own", "POST", path, "try", body, 200)
+	if v.Step.Kind != "review" || adapter.n.Load() != 1 {
+		t.Fatal(v, adapter.n.Load())
+	}
+	call(t, s, "own", "POST", path, "another", body, 409)
 }

@@ -1,0 +1,36 @@
+services:
+  db:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_USER: onrune
+      POSTGRES_DB: onrune
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set a URL-safe database password}"
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U onrune -d onrune"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  migrate:
+    build: .
+    command: ["-migrate"]
+    environment:
+      ONRUNE_DATABASE_URL: "postgres://onrune:${POSTGRES_PASSWORD}@db:5432/onrune?sslmode=disable"
+    depends_on:
+      db:
+        condition: service_healthy
+  onrune:
+    build: .
+    command: ["-listen","0.0.0.0:8080","-web","/app/web","-demo"]
+    environment:
+      ONRUNE_DATABASE_URL: "postgres://onrune:${POSTGRES_PASSWORD}@db:5432/onrune?sslmode=disable"
+      ONRUNE_TOKENS: "${ONRUNE_TOKENS:?Set the token map}"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+volumes:
+  data:

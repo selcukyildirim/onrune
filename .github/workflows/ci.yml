@@ -5,11 +5,34 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_DB: onrune
+          POSTGRES_USER: onrune
+          POSTGRES_PASSWORD: test-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U onrune"
+          --health-interval 3s --health-timeout 3s --health-retries 20
+    env:
+      ONRUNE_TEST_DATABASE_URL: postgres://onrune:test-only@localhost:5432/onrune?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.23.x'
-          cache: false
-      - run: go test -race ./...
-      - run: go vet ./...
+          go-version: '1.25.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            site/package-lock.json
+      - run: go vet ./... && go test -race -count=1 ./...
+      - run: npm ci && npm test && npm run build
+        working-directory: web
+      - run: npm ci && npm run build
+        working-directory: site
+      - run: docker build .

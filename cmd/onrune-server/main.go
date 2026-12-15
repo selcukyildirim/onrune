@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"onrune/internal/api"
 	"onrune/internal/engine"
+	"onrune/internal/integration"
+	"onrune/internal/postgres"
 	"os"
 	"os/signal"
 	"strings"
@@ -22,7 +24,32 @@ func main() {
 	path := flag.String("manifest", "examples/crm.json", "operator manifest")
 	web := flag.String("web", "", "static web build directory")
 	sim := flag.Bool("demo", false, "explicitly enable simulated actions")
+	adapterPath := flag.String("integrations", "", "operator integration bindings JSON")
+	tenant := flag.String("integration-tenant", "", "only this tenant can use real integrations")
+	local := flag.Bool("local-http-integrations", false, "allow loopback HTTP integration targets for development")
+	migrate := flag.Bool("migrate", false, "apply PostgreSQL migrations and exit")
 	flag.Parse()
+	var store api.Store = api.NewMemory()
+	if dsn := os.Getenv("ONRUNE_DATABASE_URL"); dsn != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		db, e := postgres.Open(ctx, dsn)
+		if e != nil {
+			log.Fatal("cannot connect to PostgreSQL")
+		}
+		defer db.Pool.Close()
+		if *migrate {
+			if e := db.Migrate(ctx); e != nil {
+				log.Fatal("migration failed")
+			}
+			cancel()
+			return
+		}
+		cancel()
+		store = db
+	} else if *migrate {
+		log.Fatal("ONRUNE_DATABASE_URL required for migrations")
+	}
+
 	b, e := os.ReadFile(*path)
 	if e != nil {
 		log.Fatal(e)
@@ -40,7 +67,8 @@ func main() {
 			log.Fatal("invalid token configuration")
 		}
 	}
-	sum := sha256.Sum256(b)
+	h := sha256.New()
+	h.Write(b)
 	rt := engine.Runtime{Manifest: m}
 	if *sim {
 		a := engine.Allowlist{}
@@ -52,7 +80,48 @@ func main() {
 		rt.Executor = d
 		rt.Verifier = d
 	}
-	apiHandler := (&api.Server{Store: api.NewMemory(), Projects: map[string]api.Project{"default": {Runtime: rt, Revision: hex.EncodeToString(sum[:]), Simulation: *sim}}, Tokens: tokens}).Handler()
+	if *adapterPath != "" {
+		if *tenant == "" {
+			log.Fatal("real integrations require -integration-tenant")
+		}
+		if _, ok := store.(*postgres.Store); !ok {
+			log.Fatal("real integrations require PostgreSQL")
+		}
+		if *sim {
+			log.Fatal("demo and real integrations are mutually exclusive")
+		}
+		data, e := os.ReadFile(*adapterPath)
+		if e != nil {
+			log.Fatal(e)
+		}
+		var cfg struct {
+			Origins  []string
+			Bindings map[string]integration.Binding
+		}
+		d := json.NewDecoder(strings.NewReader(string(data)))
+		d.DisallowUnknownFields()
+		if d.Decode(&cfg) != nil {
+			log.Fatal("invalid integration config")
+		}
+		a := integration.Adapter{Origins: cfg.Origins, Bindings: cfg.Bindings, Lookup: os.Getenv, LocalHTTP: *local}
+		if e := a.Validate(); e != nil {
+			log.Fatal(e)
+		}
+		for _, c := range m.Capabilities {
+			if _, ok := cfg.Bindings[c.ID]; ok && !c.Approval {
+				log.Fatal("real bindings require human approval in manifest")
+			}
+		}
+		rt.Policy = a
+		rt.Executor = a
+		rt.Verifier = a
+		h.Write(data)
+	}
+	if *sim {
+		h.Write([]byte(":simulated"))
+	}
+
+	apiHandler := (&api.Server{Store: store, Projects: map[string]api.Project{"default": {Tenant: *tenant, Runtime: rt, Revision: hex.EncodeToString(h.Sum(nil)), Simulation: *sim}}, Tokens: tokens}).Handler()
 	routes := http.NewServeMux()
 	routes.Handle("/v1/", apiHandler)
 	routes.Handle("/healthz", apiHandler)
