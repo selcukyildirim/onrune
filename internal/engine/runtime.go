@@ -27,13 +27,20 @@ type Executor interface {
 type Verifier interface {
 	Verify(context.Context, Invocation, map[string]any) (map[string]any, error)
 }
+
+// Reconciler is read-only: it independently observes the exact prior
+// invocation. It must never submit, retry, or repair the external write.
+type Reconciler interface {
+	Reconcile(context.Context, Invocation) (map[string]any, error)
+}
 type Approval struct{ Bound string }
 type Runtime struct {
-	Manifest Manifest
-	Planner  Planner
-	Policy   Policy
-	Executor Executor
-	Verifier Verifier
+	Manifest   Manifest
+	Planner    Planner
+	Policy     Policy
+	Executor   Executor
+	Verifier   Verifier
+	Reconciler Reconciler
 }
 
 func (r Runtime) Next(s *Session) (Step, error) {
@@ -138,4 +145,24 @@ func (d Demo) Verify(ctx context.Context, i Invocation, provided map[string]any)
 		return nil, errors.New("simulation mismatch")
 	}
 	return expected, nil
+}
+
+// Recover verifies a previously authorized invocation without calling Executor.
+// The caller binds operation ID and fingerprint to durable pending state.
+func (r Runtime) Recover(ctx context.Context, s *Session, id, bound string) error {
+	if r.Reconciler == nil {
+		return ErrDenied
+	}
+	invocation, approved, e := r.Prepare(ctx, s, id)
+	if e != nil {
+		return e
+	}
+	if !approved || bound == "" || Fingerprint(invocation) != bound {
+		return ErrApproval
+	}
+	out, e := r.Reconciler.Reconcile(ctx, invocation)
+	if e != nil {
+		return e
+	}
+	return r.Manifest.Record(s, invocation.Action, approved, out)
 }

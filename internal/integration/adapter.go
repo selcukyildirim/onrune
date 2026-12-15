@@ -26,8 +26,9 @@ type Target struct {
 	Idempotent bool   `json:"idempotent,omitempty"`
 }
 type Binding struct {
-	Execute Target `json:"execute"`
-	Verify  Target `json:"verify"`
+	Execute Target  `json:"execute"`
+	Verify  Target  `json:"verify"`
+	Recover *Target `json:"recover,omitempty"`
 }
 type Adapter struct {
 	Bindings  map[string]Binding
@@ -84,6 +85,14 @@ func (a Adapter) Validate() error {
 		if e := a.validate(b.Verify); e != nil {
 			return e
 		}
+		if b.Recover != nil {
+			if b.Execute.Protocol != "rest" || b.Recover.Protocol != "rest" || b.Recover.Tool != "" || b.Recover.Idempotent {
+				return errors.New("reconciliation requires a read-only REST target and REST execution")
+			}
+			if e := a.validate(*b.Recover); e != nil {
+				return e
+			}
+		}
 	}
 	return nil
 }
@@ -91,13 +100,13 @@ func (a Adapter) Execute(ctx context.Context, i engine.Invocation) (map[string]a
 	if !a.Allow(ctx, i) {
 		return nil, engine.ErrDenied
 	}
-	return a.call(ctx, a.Bindings[i.Action].Execute, i.ID, i.Args)
+	return a.call(ctx, a.Bindings[i.Action].Execute, i.ID, engine.Fingerprint(i), i.Args)
 }
 func (a Adapter) Verify(ctx context.Context, i engine.Invocation, wrote map[string]any) (map[string]any, error) {
 	if !a.Allow(ctx, i) {
 		return nil, engine.ErrDenied
 	}
-	actual, e := a.call(ctx, a.Bindings[i.Action].Verify, i.ID+"-verify", map[string]any{"args": i.Args, "claimed_outputs": wrote})
+	actual, e := a.call(ctx, a.Bindings[i.Action].Verify, i.ID+"-verify", "", map[string]any{"args": i.Args, "claimed_outputs": wrote})
 	if e != nil {
 		return nil, e
 	}
@@ -108,7 +117,7 @@ func (a Adapter) Verify(ctx context.Context, i engine.Invocation, wrote map[stri
 	}
 	return actual, nil
 }
-func (a Adapter) call(ctx context.Context, t Target, id string, args map[string]any) (map[string]any, error) {
+func (a Adapter) call(ctx context.Context, t Target, id, proof string, args map[string]any) (map[string]any, error) {
 	if e := a.validate(t); e != nil {
 		return nil, e
 	}
@@ -125,6 +134,10 @@ func (a Adapter) call(ctx context.Context, t Target, id string, args map[string]
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Accept", "application/json, text/event-stream")
 		r.GetBody = nil
+		if t.Protocol == "rest" && proof != "" {
+			r.Header.Set("Onrune-Operation-ID", id)
+			r.Header.Set("Onrune-Invocation-Fingerprint", proof)
+		}
 		if t.Protocol == "rest" && t.Idempotent {
 			r.Header.Set("Idempotency-Key", id)
 		}
@@ -238,4 +251,54 @@ func rpcResult(b []byte, id int) (json.RawMessage, error) {
 		return nil, errors.New("MCP request failed")
 	}
 	return c.Result, nil
+}
+
+// Reconcile reads a provider receipt for the exact prior invocation. Not found,
+// pending, mismatched, malformed or unverified results cannot advance the goal.
+func (a Adapter) Reconcile(ctx context.Context, i engine.Invocation) (map[string]any, error) {
+	b, ok := a.Bindings[i.Action]
+	if !ok || b.Recover == nil || b.Execute.Protocol != "rest" || b.Recover.Protocol != "rest" || b.Recover.Tool != "" || b.Recover.Idempotent {
+		return nil, engine.ErrDenied
+	}
+	t := *b.Recover
+	if e := a.validate(t); e != nil {
+		return nil, e
+	}
+	u, e := url.Parse(t.URL)
+	if e != nil {
+		return nil, e
+	}
+	q := u.Query()
+	q.Set("operation_id", i.ID)
+	u.RawQuery = q.Encode()
+	r, e := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if e != nil {
+		return nil, e
+	}
+	r.Header.Set("Accept", "application/json")
+	if t.AuthEnv != "" {
+		r.Header.Set("Authorization", "Bearer "+a.Lookup(t.AuthEnv))
+	}
+	c := http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, e := c.Do(r)
+	if e != nil {
+		return nil, errors.New("reconciliation result unavailable")
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, errors.New("prior operation is not confirmed")
+	}
+	raw, e := io.ReadAll(io.LimitReader(res.Body, 1<<20+1))
+	if e != nil || len(raw) > 1<<20 {
+		return nil, errors.New("invalid reconciliation response size")
+	}
+	msg, e := object(raw)
+	if e != nil {
+		return nil, e
+	}
+	out, ok := msg["outputs"].(map[string]any)
+	if !ok || msg["status"] != "committed" || msg["operation_id"] != i.ID || msg["fingerprint"] != engine.Fingerprint(i) {
+		return nil, errors.New("prior operation is not confirmed")
+	}
+	return out, nil
 }

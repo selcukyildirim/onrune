@@ -63,6 +63,20 @@ Turn off -demo. Set PostgreSQL, then pass -integrations config.json and -integra
 
 REST calls use a JSON POST contract. Execution receives the capability arguments; verification receives args and claimed_outputs and must query the downstream source and return its independently observed output object. Use a wrapper for APIs with a different contract; importing OpenAPI does not generate an arbitrary client. Set idempotent only when the downstream API documents support for that key. MCP supports explicitly mapped Streamable HTTP tools, protocol 2025-06-18, with JSON or SSE responses and structuredContent. Use separate write and read-back tools, not echo endpoints. Unknown output or mismatched read-back cannot complete the goal. Restrict egress at the network layer if tenant data is sensitive. Do not put secrets in manifests, session facts, approval previews, or model prompts.
 
+### Reconcile an uncertain REST write
+
+Configure an optional recover target on the binding, for example:
+
+    "recover": {"protocol":"rest","url":"https://integration.example/operations","auth_env":"PRODUCT_READ_TOKEN"}
+
+Onrune sends Onrune-Operation-ID and Onrune-Invocation-Fingerprint with the original REST write. The downstream wrapper must persist both values atomically with the effect and expose a read-only GET lookup by operation_id. The handler must independently read its durable committed record and return:
+
+    {"status":"committed","operation_id":"<original id>","fingerprint":"<original fingerprint>","outputs":{"resource_id":"<verified id>"}}
+
+Do not echo an unverified request or report committed before the write is durable. Pending, missing, mismatched or malformed receipts leave the session blocked. Recovery is not supported for MCP writes or earlier sessions without operation metadata. Reconciliation never calls the write adapter again.
+
+In Studio, enter the session ID and its actor identity (not a token), inspect the operation, and verify the original receipt. This is restricted to an administrator from the same tenant. A still-pending operation is eligible after one minute to let the original request finish. Operators can also GET /v1/studio/sessions/{id}/reconciliation?actor=ACTOR and POST the same path with actor, version and operation_id plus an Idempotency-Key. Result status is recorded in the session document; output facts are not returned by Studio.
+
 ## Verification and deployment
 
     go vet ./...

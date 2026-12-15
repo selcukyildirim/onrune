@@ -76,6 +76,8 @@ func (s *Server) Handler() http.Handler {
 	r.HandleFunc("GET /v1/projects", s.secure(s.projects))
 	r.HandleFunc("POST /v1/studio/validate", s.secure(s.validateDraft))
 	r.HandleFunc("POST /v1/studio/openapi", s.secure(s.importDraft))
+	r.HandleFunc("GET /v1/studio/sessions/{id}/reconciliation", s.secure(s.reconciliationStatus))
+	r.HandleFunc("POST /v1/studio/sessions/{id}/reconciliation", s.secure(s.reconcile))
 	r.HandleFunc("POST /v1/sessions", s.secure(s.create))
 	r.HandleFunc("GET /v1/sessions/{id}", s.secure(s.status))
 	r.HandleFunc("GET /v1/sessions/{id}/events", s.secure(s.events))
@@ -345,6 +347,7 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request, id Identity, op 
 		}
 		if !required || *q.Accept {
 			v.Pending = true
+			v.Operation = &Operation{ID: inv, Action: a.Action, Bound: bound, StartedAt: time.Now().UTC()}
 		} else {
 			v.Paused = true
 		}
@@ -365,6 +368,9 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request, id Identity, op 
 		cancel()
 		v.Pending = false
 		v.Failed = e != nil
+		if !v.Failed {
+			v.Operation = nil
+		}
 		v.Version++
 		finalize, stop := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 		defer stop()

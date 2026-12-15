@@ -6,6 +6,20 @@ const token=ref(''), projects=ref<Projects>({}), project=ref(''), goal=ref(''),r
 const state=ref<Session>(),issue=ref(''), busy=ref(false), streamMessage=ref(''), entries=ref<string[]>([])
 const studio=ref(false), manifest=ref(''), validation=ref(''), normalized=ref(''), openapi=ref(''), candidates=ref<{id:string,method:string,path:string}[]>([])
 const client=shallowRef<Client>();let stream:AbortController|undefined
+type Recovery={id:string,version:number,status:string,action?:string,operation_id?:string}
+const recoveryID=ref(''),recoveryActor=ref(''),recovery=ref<Recovery>()
+watch([recoveryID,recoveryActor],()=>recovery.value=undefined)
+function inspectRecovery(){return job(async()=>{
+ if(!client.value)return
+ recovery.value=await client.value.request<Recovery>('/studio/sessions/'+encodeURIComponent(recoveryID.value.trim())+'/reconciliation?actor='+encodeURIComponent(recoveryActor.value.trim()))
+})}
+function verifyRecovery(){return job(async()=>{
+ if(!client.value||!recovery.value||recovery.value.status!=='awaiting_verification')return
+ const current=recovery.value
+ recovery.value=await client.value.request<Recovery>('/studio/sessions/'+encodeURIComponent(current.id)+'/reconciliation',{actor:recoveryActor.value.trim(),version:current.version,operation_id:current.operation_id})
+})}
+const recoveryLabels:Record<string,string>={not_pending:'There is no unresolved operation.',not_recoverable:'This operation cannot be verified automatically.',executing:'The original request may still be running. Check again after a minute.',awaiting_verification:'Ready for a read-only provider check.',reconciled:'Verified and saved. No write was retried.'}
+
 watch(project,p=>goal.value=projects.value[p]?.goals[0]??'')
 function apply(s:Session){if(state.value?.id===s.id&&state.value.version>=s.version)return
  state.value=s;entries.value=[...entries.value,s.ui[0]?.label??'Session updated'].slice(-20)
@@ -61,6 +75,12 @@ onUnmounted(()=>{stream?.abort();window.removeEventListener('message',embed)})
    <button @click="studio=!studio">{{studio?'Close Studio':'Open Studio'}}</button>
    <form v-if="studio" @submit.prevent="check"><h2>Agent Studio</h2><label>Manifest draft<textarea v-model="manifest" required rows="12"></textarea></label><button :disabled="busy">Validate</button><p role="status">{{validation}}</p><button v-if="normalized" type="button" @click="exportDraft">Export validated JSON</button><small> Validation does not publish your draft.</small></form>
    <form v-if="studio" @submit.prevent="discover"><label>OpenAPI draft<textarea v-model="openapi" required rows="8"></textarea></label><button :disabled="busy">List candidate operations</button><ul><li v-for="op in candidates" :key="op.id">{{op.method}} {{op.path}} · {{op.id}}</li></ul><small>Discovered operations stay disabled until an operator configures a binding.</small></form>
+   <section v-if="studio">
+    <h2>Verify an unresolved operation</h2>
+    <p>For operators only. This checks the original provider receipt and never retries a write.</p>
+    <form @submit.prevent="inspectRecovery"><label>Session ID for reconciliation<input v-model="recoveryID" :disabled="busy" required></label><label>Session actor<input v-model="recoveryActor" :disabled="busy" required></label><button :disabled="busy">Inspect session</button></form>
+    <template v-if="recovery"><p role="status">{{recoveryLabels[recovery.status]??recovery.status}}</p><p v-if="recovery.action">Action: <code>{{recovery.action}}</code></p><button v-if="recovery.status==='awaiting_verification'" :disabled="busy" @click="verifyRecovery">Verify original operation</button></template>
+   </section>
   </template>
   <p v-if="issue" role="alert">{{issue}}</p><p v-if="streamMessage" role="status">{{streamMessage}}</p>
  </main>

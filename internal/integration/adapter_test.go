@@ -29,7 +29,7 @@ func TestRESTWritesAndVerifies(t *testing.T) {
 		_, _ = w.Write([]byte(`{"created":true}`))
 	}))
 	defer s.Close()
-	b := Binding{Target{Protocol: "rest", URL: s.URL + "/write", Idempotent: true}, Target{Protocol: "rest", URL: s.URL + "/verify"}}
+	b := Binding{Execute: Target{Protocol: "rest", URL: s.URL + "/write", Idempotent: true}, Verify: Target{Protocol: "rest", URL: s.URL + "/verify"}}
 	a := Adapter{Origins: []string{s.URL}, LocalHTTP: true, Bindings: map[string]Binding{"make": b}}
 	i := engine.Invocation{Action: "make", ID: "example", Args: map[string]any{"title": "sample"}}
 	ctx := context.Background()
@@ -73,7 +73,7 @@ func TestMCPAllowlistedTool(t *testing.T) {
 	}))
 	defer s.Close()
 	x := Target{Protocol: "mcp", URL: s.URL, Tool: "approved"}
-	a := Adapter{Origins: []string{s.URL}, LocalHTTP: true, Bindings: map[string]Binding{"make": {x, x}}}
+	a := Adapter{Origins: []string{s.URL}, LocalHTTP: true, Bindings: map[string]Binding{"make": {Execute: x, Verify: x}}}
 	i := engine.Invocation{Action: "make", ID: "example", Args: map[string]any{}}
 	out, e := a.Execute(context.Background(), i)
 	if e != nil || out["ok"] != true {

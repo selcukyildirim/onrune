@@ -7,6 +7,7 @@ import (
 	"errors"
 	"onrune/internal/engine"
 	"sync"
+	"time"
 )
 
 var ErrMissing = errors.New("session not found")
@@ -17,16 +18,31 @@ type Identity struct {
 	User   string
 	Admin  bool
 }
+type Operation struct {
+	ID        string
+	Action    string
+	Bound     string
+	StartedAt time.Time
+}
+type Reconciliation struct {
+	OperationID string
+	Operator    string
+	Key         string
+	RequestHash string
+	At          time.Time
+}
 type State struct {
-	ID       string
-	Project  string
-	Revision string
-	Version  int64
-	Session  *engine.Session
-	Pending  bool
-	Paused   bool
-	Failed   bool
-	Seen     map[string]string
+	ID                 string
+	Project            string
+	Revision           string
+	Version            int64
+	Session            *engine.Session
+	Pending            bool
+	Paused             bool
+	Failed             bool
+	Seen               map[string]string
+	Operation          *Operation      `json:",omitempty"`
+	LastReconciliation *Reconciliation `json:",omitempty"`
 }
 type Store interface {
 	Create(context.Context, Identity, *State) error

@@ -138,6 +138,7 @@ func main() {
 		rt.Policy = a
 		rt.Executor = a
 		rt.Verifier = a
+		rt.Reconciler = a
 		h.Write(data)
 	}
 	if *sim {
