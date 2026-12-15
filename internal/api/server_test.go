@@ -136,3 +136,18 @@ func TestUnknownOutcomeNeverRetried(t *testing.T) {
 	}
 	call(t, s, "own", "POST", path, "another", body, 409)
 }
+
+func TestReadinessSeparatesLiveProcessFromStore(t *testing.T) {
+	s := httptest.NewServer((&Server{Ready: func(context.Context) error { return errors.New("internal database diagnostic") }}).Handler())
+	defer s.Close()
+	call(t, s, "", "GET", "/healthz", "", "", 200)
+	res, e := s.Client().Get(s.URL + "/readyz")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer res.Body.Close()
+	var b map[string]string
+	if e = json.NewDecoder(res.Body).Decode(&b); e != nil || res.StatusCode != 503 || b["error"] != "state unavailable" {
+		t.Fatalf("readiness leaked or accepted unhealthy state: %d %v %v", res.StatusCode, b, e)
+	}
+}

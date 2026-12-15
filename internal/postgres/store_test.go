@@ -28,6 +28,9 @@ func TestPostgresCASAndResume(t *testing.T) {
 	if e = s.Migrate(ctx); e != nil {
 		t.Fatal(e)
 	}
+	if e = s.Ready(ctx); e != nil {
+		t.Fatal(e)
+	}
 	key := make([]byte, 16)
 	_, _ = rand.Read(key)
 	id := api.Identity{Tenant: "t", User: "u"}

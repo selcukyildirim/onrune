@@ -26,6 +26,7 @@ type Project struct {
 	Revision   string
 }
 type Server struct {
+	Ready    func(context.Context) error
 	Store    Store
 	Projects map[string]Project
 	Tokens   map[string]Identity
@@ -62,6 +63,16 @@ var safeID = regexp.MustCompile("^[A-Za-z0-9_-]{1,96}$")
 func (s *Server) Handler() http.Handler {
 	r := http.NewServeMux()
 	r.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { reply(w, 200, map[string]string{"status": "ok"}) })
+	r.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if s.Ready != nil && s.Ready(ctx) != nil {
+			fail(w, 503, "state unavailable")
+			return
+		}
+		reply(w, 200, map[string]string{"status": "ready"})
+	})
 	r.HandleFunc("GET /v1/projects", s.secure(s.projects))
 	r.HandleFunc("POST /v1/studio/validate", s.secure(s.validateDraft))
 	r.HandleFunc("POST /v1/studio/openapi", s.secure(s.importDraft))

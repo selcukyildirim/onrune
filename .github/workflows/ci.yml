@@ -35,4 +35,4 @@ jobs:
         working-directory: web
       - run: npm ci && npm run build
         working-directory: site
-      - run: docker build .
+      - run: bash scripts/compose-smoke.sh

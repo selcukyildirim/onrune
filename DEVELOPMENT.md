@@ -28,3 +28,10 @@ Dependency audit at build time: web reported zero advisories; static docs depend
 Go security gate: the inherited local Go 1.25.5 toolchain had reachable standard-library advisories. Raised the minimum to Go 1.26.12 and used it for local verification, Docker and CI; govulncheck found no vulnerabilities with that toolchain.
 
 GitHub Actions: the first full [branch run](https://github.com/selcukyildirim/onrune/actions/runs/49632117011) ended before starting a runner or any job step. No runner logs were available. This does not verify the Docker build or diagnose the repository's Actions setup.
+
+## Deployment continuation
+
+- Added an actual database-backed readiness endpoint and made Compose use it. Compose v5.8.1 accepts the resolved configuration; verified loopback app binding, the migration gate, and no database host port.
+- With a fresh disposable PostgreSQL 17.12 database, verified readiness returned 503 before migration and 200 after migration. The deployment smoke client completed an onboarding goal and resumed it after restarting the Go server process. This was the native process test, not a container run.
+- Added end-to-end coverage through HTTP and PostgreSQL with a separate synthetic REST service. Approval could not be bypassed; after approval the runtime made one write and one independent read-back. A new API instance replayed the command without another write. Go vet and the race-enabled suite passed with PostgreSQL enabled.
+- CI now runs the disposable Compose smoke, not just an image build. Full Docker execution is unverified: the local daemon was unable to create its socket under the environment's execution permissions. GitHub job metadata still showed runner ID 0 and no steps; the API did not expose the annotation body and the browser could not access the private run without signing in. No billing or settings diagnosis is asserted.

@@ -30,7 +30,12 @@ services:
       migrate:
         condition: service_completed_successfully
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${ONRUNE_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "onrune-server", "-probe", "http://127.0.0.1:8080/readyz"]
+      interval: 3s
+      timeout: 4s
+      retries: 20
     read_only: true
 volumes:
   data:

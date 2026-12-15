@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"flag"
+	"io"
 	"log"
 	"net/http"
 	"onrune/internal/api"
@@ -28,7 +29,21 @@ func main() {
 	tenant := flag.String("integration-tenant", "", "only this tenant can use real integrations")
 	local := flag.Bool("local-http-integrations", false, "allow loopback HTTP integration targets for development")
 	migrate := flag.Bool("migrate", false, "apply PostgreSQL migrations and exit")
+	probe := flag.String("probe", "", "exit after checking a local HTTP readiness URL")
 	flag.Parse()
+	if *probe != "" {
+		c := http.Client{Timeout: 3 * time.Second}
+		res, e := c.Get(*probe)
+		if e != nil {
+			log.Fatal("readiness probe failed")
+		}
+		res.Body.Close()
+		if res.StatusCode != 200 {
+			log.Fatal("not ready")
+		}
+		return
+	}
+	var ready func(context.Context) error
 	var store api.Store = api.NewMemory()
 	if dsn := os.Getenv("ONRUNE_DATABASE_URL"); dsn != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -46,6 +61,7 @@ func main() {
 		}
 		cancel()
 		store = db
+		ready = db.Ready
 	} else if *migrate {
 		log.Fatal("ONRUNE_DATABASE_URL required for migrations")
 	}
@@ -100,16 +116,23 @@ func main() {
 		}
 		d := json.NewDecoder(strings.NewReader(string(data)))
 		d.DisallowUnknownFields()
-		if d.Decode(&cfg) != nil {
+		if d.Decode(&cfg) != nil || d.Decode(new(any)) != io.EOF {
 			log.Fatal("invalid integration config")
 		}
 		a := integration.Adapter{Origins: cfg.Origins, Bindings: cfg.Bindings, Lookup: os.Getenv, LocalHTTP: *local}
 		if e := a.Validate(); e != nil {
 			log.Fatal(e)
 		}
+		known := map[string]bool{}
 		for _, c := range m.Capabilities {
+			known[c.ID] = true
 			if _, ok := cfg.Bindings[c.ID]; ok && !c.Approval {
 				log.Fatal("real bindings require human approval in manifest")
+			}
+		}
+		for k := range cfg.Bindings {
+			if !known[k] {
+				log.Fatal("integration binding does not match a manifest capability")
 			}
 		}
 		rt.Policy = a
@@ -121,10 +144,11 @@ func main() {
 		h.Write([]byte(":simulated"))
 	}
 
-	apiHandler := (&api.Server{Store: store, Projects: map[string]api.Project{"default": {Tenant: *tenant, Runtime: rt, Revision: hex.EncodeToString(h.Sum(nil)), Simulation: *sim}}, Tokens: tokens}).Handler()
+	apiHandler := (&api.Server{Store: store, Ready: ready, Projects: map[string]api.Project{"default": {Tenant: *tenant, Runtime: rt, Revision: hex.EncodeToString(h.Sum(nil)), Simulation: *sim}}, Tokens: tokens}).Handler()
 	routes := http.NewServeMux()
 	routes.Handle("/v1/", apiHandler)
 	routes.Handle("/healthz", apiHandler)
+	routes.Handle("/readyz", apiHandler)
 	if *web != "" {
 		routes.Handle("/", http.FileServer(http.Dir(*web)))
 	}

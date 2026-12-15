@@ -24,14 +24,14 @@ Open http://127.0.0.1:8080 and enter the token (the key, not the JSON). Use a fr
 
 ## Persistent self-hosting
 
-Set ONRUNE_DATABASE_URL to a PostgreSQL URL, then run go run ./cmd/onrune-server -migrate before starting the server. Use an operator migration role and restrict the application role to DML on the session and audit tables. Enable authenticated TLS for remote database connections. To run the Docker Compose **simulation**:
+Set ONRUNE_DATABASE_URL to a PostgreSQL URL, then run go run ./cmd/onrune-server -migrate before starting the server. Use an operator migration role and grant the application role DML on the session and audit tables and SELECT on onrune_schema. Enable authenticated TLS for remote database connections. To run the Docker Compose **simulation**:
 
     export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
     TOKEN="$(openssl rand -hex 32)"
     export ONRUNE_TOKENS="{\"$TOKEN\":{\"tenant\":\"demo\",\"user\":\"operator\",\"admin\":true}}"
     docker compose up --build -d
 
-Compose binds the app to loopback and does not expose the database port. Set up HTTPS on your reverse proxy before exposing any real deployment. Make a database backup and exercise restore, token rotation and pending-action reconciliation first.
+Compose binds the app to loopback and does not expose the database port. GET /healthz checks the process; GET /readyz checks database/schema readiness when PostgreSQL is configured. Run bash scripts/compose-smoke.sh with a working Docker Engine to build, start and restart an isolated test stack; it removes only its own test volumes. Set up HTTPS on your reverse proxy before exposing any real deployment. Make a database backup and exercise restore, token rotation and pending-action reconciliation first.
 
 ## API and client
 

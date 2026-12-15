@@ -113,3 +113,13 @@ func (s *Store) Save(ctx context.Context, id api.Identity, v *api.State, expecte
 		return audit(ctx, tx, id, v)
 	})
 }
+
+// Ready checks the schema using the same connection and permissions as serving.
+func (s *Store) Ready(ctx context.Context) error {
+	var v int
+	if e := s.Pool.QueryRow(ctx, "SELECT version FROM onrune_schema WHERE version=1").Scan(&v); e != nil {
+		return e
+	}
+	_, e := s.Pool.Exec(ctx, "SELECT 1 FROM onrune_sessions LIMIT 0")
+	return e
+}
