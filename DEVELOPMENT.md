@@ -24,3 +24,7 @@ Baseline: inspected AGENTS.md and README.md, pinned the original GitHub commit, 
 - Use a paid pilot or production-equivalent test before calling the platform production-ready. An optional LLM provider is not shipped; the interaction works without a model. A2UI/AG-UI adapters are not included.
 
 Dependency audit at build time: web reported zero advisories; static docs dependencies reported six moderate advisory entries (direct and transitive). Review before publishing; no high or critical npm findings remained.
+
+Go security gate: the inherited local Go 1.25.5 toolchain had reachable standard-library advisories. Raised the minimum to Go 1.26.12 and used it for local verification, Docker and CI; govulncheck found no vulnerabilities with that toolchain.
+
+GitHub Actions: the first full [branch run](https://github.com/selcukyildirim/onrune/actions/runs/49632117011) ended before starting a runner or any job step. No runner logs were available. This does not verify the Docker build or diagnose the repository's Actions setup.

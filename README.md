@@ -6,7 +6,7 @@ Apache-2.0, self-hosted onboarding from goals, typed facts, capabilities and pol
 
 ## Run locally
 
-Go 1.25+, Node 24 for the UI/site. The CLI demo makes no product API calls.
+Go 1.26.12+, Node 24 for the UI/site. The CLI demo makes no product API calls.
 
     go test ./...
     go run ./cmd/onrune validate examples/crm.json
