@@ -1,0 +1,67 @@
+<script setup lang="ts">
+import {ref,shallowRef,watch,onMounted,onUnmounted} from 'vue'
+import {Client,type Projects,type Session} from './client'
+import Renderer from './Renderer.vue'
+const token=ref(''), projects=ref<Projects>({}), project=ref(''), goal=ref(''),resume=ref('')
+const state=ref<Session>(),issue=ref(''), busy=ref(false), streamMessage=ref(''), entries=ref<string[]>([])
+const studio=ref(false), manifest=ref(''), validation=ref(''), normalized=ref(''), openapi=ref(''), candidates=ref<{id:string,method:string,path:string}[]>([])
+const client=shallowRef<Client>();let stream:AbortController|undefined
+watch(project,p=>goal.value=projects.value[p]?.goals[0]??'')
+function apply(s:Session){if(state.value?.id===s.id&&state.value.version>=s.version)return
+ state.value=s;entries.value=[...entries.value,s.ui[0]?.label??'Session updated'].slice(-20)
+}
+async function watchSession(id:string){
+ stream?.abort();streamMessage.value='';const controller=new AbortController();stream=controller
+ try{while(!controller.signal.aborted&&client.value){
+  await client.value.events(id,controller.signal,apply)
+  if(!controller.signal.aborted)await new Promise(r=>setTimeout(r,300))
+ }}catch{if(!controller.signal.aborted)streamMessage.value='Live updates disconnected. Use Refresh.'}
+}
+async function job(task:()=>Promise<void>){if(busy.value)return;busy.value=true;issue.value='';try{await task()}catch(e){issue.value=(e as Error).message}finally{busy.value=false}}
+function connect(){return job(async()=>{
+ const next=new Client(token.value);const list=await next.request<Projects>('/projects');stream?.abort()
+ state.value=undefined;entries.value=[];client.value=next;projects.value=list;project.value=Object.keys(list)[0]??'';goal.value=list[project.value]?.goals[0]??'';token.value=''
+})}
+function open(existing=false){return job(async()=>{
+ if(!client.value)return
+ const s=existing?await client.value.request<Session>('/sessions/'+encodeURIComponent(resume.value.trim())):await client.value.request<Session>('/sessions',{project:project.value,goal:goal.value})
+ entries.value=[];state.value=undefined;apply(s);void watchSession(s.id)
+})}
+function action(op:string,data:Record<string,unknown>={}){return job(async()=>{
+ if(!client.value||!state.value)return;const s=state.value
+ apply(await client.value.request<Session>('/sessions/'+s.id+'/'+op,{version:s.version,...data}))
+})}
+function refresh(){return job(async()=>{if(client.value&&state.value){const id=state.value.id;apply(await client.value.request<Session>('/sessions/'+id));void watchSession(id)}})}
+function check(){return job(async()=>{validation.value='';normalized.value='';if(client.value){const r=await client.value.request<{goals:string[],manifest:unknown}>('/studio/validate',{manifest:manifest.value});validation.value='Validated goals: '+r.goals.join(', ');normalized.value=JSON.stringify(r.manifest,null,2)}})}
+function discover(){return job(async()=>{if(client.value){const r=await client.value.request<{candidates:typeof candidates.value}>('/studio/openapi',{document:openapi.value});candidates.value=r.candidates}})}
+function exportDraft(){const a=document.createElement('a');const u=URL.createObjectURL(new Blob([normalized.value],{type:'application/json'}));a.href=u;a.download='onrune-manifest.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
+function embed(e:MessageEvent){if(e.origin!==location.origin||e.source!==window.parent||e.data?.type!=='onrune:connect'||typeof e.data.token!=='string'||client.value)return;token.value=e.data.token;void connect()}
+onMounted(()=>{if(window.parent!==window&&location.hash==='#embed'){window.addEventListener('message',embed);window.parent.postMessage({type:'onrune:ready'},location.origin)}})
+onUnmounted(()=>{stream?.abort();window.removeEventListener('message',embed)})
+</script>
+<template>
+ <header><strong>Onrune</strong><span>Define goals, not screens.</span></header>
+ <main>
+  <h1>Onboarding workspace</h1>
+  <form v-if="!client" @submit.prevent="connect"><label>Session access token<input v-model="token" type="password" required autocomplete="off"></label><button :disabled="busy">Connect</button></form>
+  <template v-else>
+   <section class="controls">
+    <label for="on-project">Project</label><select id="on-project" v-model="project"><option v-for="(p,k) in projects" :key="k" :value="k">{{p.product}}</option></select>
+    <label for="on-goal">Goal</label><select id="on-goal" v-model="goal"><option v-for="g in projects[project]?.goals" :key="g">{{g}}</option></select>
+    <button :disabled="busy||!goal" @click="open()">Start</button>
+    <button v-if="state&&state.project===project" :disabled="busy||!goal" @click="action('goal',{goal})">Change goal</button>
+   </section>
+   <form class="controls" @submit.prevent="open(true)"><label>Session ID<input v-model="resume" required></label><button :disabled="busy">Resume</button><button v-if="state" type="button" :disabled="busy" @click="refresh">Refresh</button></form>
+   <section v-if="state" aria-label="Conversation">
+    <p v-if="state.simulation" class="badge">Simulation. No external product writes.</p>
+    <details><summary>Session ID</summary><code>{{state.id}}</code></details>
+    <ol aria-label="Activity" class="history"><li v-for="(line,i) in entries" :key="i">{{line}}</li></ol>
+    <Renderer v-for="(c,i) in state.ui" :key="state.id+':'+state.version+':'+i" :component="c" :busy="busy" @answer="(field,value)=>action('message',{field,value})" @advance="action('advance')" @resume="action('resume')" @approval="accept=>action('approval',{accept,approval:state?.approval})"/>
+   </section>
+   <button @click="studio=!studio">{{studio?'Close Studio':'Open Studio'}}</button>
+   <form v-if="studio" @submit.prevent="check"><h2>Agent Studio</h2><label>Manifest draft<textarea v-model="manifest" required rows="12"></textarea></label><button :disabled="busy">Validate</button><p role="status">{{validation}}</p><button v-if="normalized" type="button" @click="exportDraft">Export validated JSON</button><small> Validation does not publish your draft.</small></form>
+   <form v-if="studio" @submit.prevent="discover"><label>OpenAPI draft<textarea v-model="openapi" required rows="8"></textarea></label><button :disabled="busy">List candidate operations</button><ul><li v-for="op in candidates" :key="op.id">{{op.method}} {{op.path}} · {{op.id}}</li></ul><small>Discovered operations stay disabled until an operator configures a binding.</small></form>
+  </template>
+  <p v-if="issue" role="alert">{{issue}}</p><p v-if="streamMessage" role="status">{{streamMessage}}</p>
+ </main>
+</template>
