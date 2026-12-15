@@ -1,4 +1,12 @@
-onrune
+/onrune
 *.exe
 *.out
 .DS_Store
+
+web/node_modules/
+web/dist/
+
+site/node_modules/
+site/dist/
+site/.astro/
+.env
