@@ -18,8 +18,8 @@ Baseline: inspected AGENTS.md and README.md, pinned the original GitHub commit, 
 ## Pending production gates
 
 - Enable and verify CI on the target private repository, build/run the container on the target host and verify an authorized Pages deployment. Do not change repository visibility without owner approval.
-- Run disaster recovery, multi-instance action/race and egress policy exercises. An interrupted real write is intentionally held for operator review. The operator can now verify a durable receipt for a provisioned REST binding. No automatic reconciliation worker or reset-and-retry path is implemented.
-- Provision short-lived identity externally before permitting browser use beyond a trusted deployment. Current bootstrap uses operator-issued bearer tokens. No OIDC, expiry/rotation API, SSO, per-project role editor or cross-origin embed supported.
+- Run disaster recovery and egress policy exercises in the target deployment. The local PostgreSQL fixture now covers competing approvals across two independently pooled API instances. An interrupted real write is intentionally held for operator review. The operator can now verify a durable receipt for a provisioned REST binding. No automatic reconciliation worker or reset-and-retry path is implemented.
+- Validate the signed access-token contract with the deployment’s real issuer and rehearse rotation. Static bearer tokens are demo-only. OIDC discovery, browser login/refresh, dynamic revocation, per-project role editor and cross-origin embed are not implemented.
 - Proof against each real provider: non-idempotent timeout, stale/read-after-write result, actual permissions and verified mock/real contract. Current adapters are intentionally scoped to JSON POST and structured MCP tools; no MCP compatibility certification.
 - Use a paid pilot or production-equivalent test before calling the platform production-ready. An optional field-suggestion provider is shipped; the deterministic interaction still works without a model. A2UI/AG-UI adapters are not included.
 
@@ -46,3 +46,10 @@ GitHub Actions: the first full [branch run](https://github.com/selcukyildirim/on
 
 - Added a provider interface and fixed-endpoint chat completions adapter. Explicit tenant, per-field opt-in and user consent gate requests; only the active field and fresh user text are sent. No state is saved on the suggestion path. The existing input and approval endpoints retain authority.
 - Tests cover limited outbound context, no forwarded credentials in prompts, rejected redirects and ambiguous/malformed results. API tests cover tenant isolation, consent, opted-out or wrong fields, typed suggestions, race with an already-saved answer, and refusal to use a suggestion as approval. The browser smoke uses a local mock model, not a live hosted provider.
+
+## Signed identity
+
+- Non-demo server startup requires pinned Ed25519 verification keys. Access tokens have a dedicated type, an exact issuer and single audience, and a lifetime of at most 15 minutes. Authorization only comes from the operator subject map. Invalid signed credentials never fall back to demo credentials; SSE connections terminate at expiry. No signing secret or remote key fetch in Onrune.
+- Local synthetic issuer coverage includes invalid signatures/algorithm, incorrect issuer/audience, invalid lifetimes, tenant isolation, forged admin claims, legitimate mapped admin, and expiration on an open SSE connection.
+- The PostgreSQL race suite passed with two separately pooled API instances. Five repeated overlap tests each rejected a competing approval while the first write was in flight, and replay after reconnect did not invoke a second write.
+- A disposable clean-shutdown PostgreSQL 17.12 copy reopened on a new port with matching session and transition records, including pending transitions. This is an offline local restore exercise, not a validation of the target backup service, point-in-time recovery, or production recovery time.

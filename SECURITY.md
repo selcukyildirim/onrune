@@ -1,6 +1,6 @@
 # Security and operations
 
-- Run behind HTTPS. Terminate connections with controlled timeouts and request limits. Auth tokens act as users; scope them, rotate them out of configuration and do not expose admin tokens through the SDK.
+- Run behind HTTPS. Terminate connections with controlled timeouts and request limits. Non-demo access uses short-lived Ed25519 tokens and an operator-managed identity map. Keep issuer signing keys external, reserve a distinct audience, and never hand admin credentials to an embedded client. Restart all replicas after removing a subject or compromised key; there is no dynamic revocation.
 - Treat manifests/integration configs as privileged deploy artifacts. Pin deployment inputs and network egress. Keep tenant-specific provider credentials and verify no downstream test uses production data.
 - Connections are explicitly configured, redirects are not followed, and unknown outcomes hold for review. A successful provider response is not enough: verified, typed outputs must be persisted before the UI reports completion.
 - Every write attempt persists a pending marker before invoking the provider. After a crash or ambiguous result, use the same-tenant administrator’s read-only receipt check for a configured REST binding, or compare external records and audit events manually. Do not reset/retry ambiguous non-idempotent writes. The recovery endpoint accepts only independently observed committed outputs with the original operation identity and fingerprint.

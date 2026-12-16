@@ -6,12 +6,14 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"onrune/internal/api"
 	"onrune/internal/engine"
@@ -37,12 +39,21 @@ func TestExternalActionIsVerifiedAndResumable(t *testing.T) {
 	var mu sync.Mutex
 	var writeCount, readCount int
 	var saved string
+	dispatched, release := make(chan struct{}), make(chan struct{})
+	var first sync.Once
 	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/create":
+			first.Do(func() {
+				close(dispatched)
+				select {
+				case <-release:
+				case <-r.Context().Done():
+				}
+			})
 			writeCount++
 			var body struct{ Name string }
 			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Name != "Synthetic Tenant" {
@@ -116,11 +127,6 @@ func TestExternalActionIsVerifiedAndResumable(t *testing.T) {
 	}
 	request(http1, "POST", key+"/advance", "advance", map[string]any{"version": v.Version}, 409)
 	approval := map[string]any{"version": v.Version, "approval": v.Approval, "accept": true}
-	v = request(http1, "POST", key+"/approval", "approval", approval, 200)
-	if v.Step.Kind != "complete" {
-		t.Fatal(v)
-	}
-	http1.Close()
 	peer, e := Open(ctx, dsn)
 	if e != nil {
 		t.Fatal(e)
@@ -128,6 +134,49 @@ func TestExternalActionIsVerifiedAndResumable(t *testing.T) {
 	defer peer.Pool.Close()
 	http2 := serve(peer)
 	defer http2.Close()
+	contender := make(chan error, 1)
+	go func() {
+		defer close(release)
+		select {
+		case <-dispatched:
+		case <-time.After(5 * time.Second):
+			contender <- fmt.Errorf("initial write never reached the provider")
+			return
+		}
+		body, err := json.Marshal(approval)
+		if err != nil {
+			contender <- err
+			return
+		}
+		raceCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(raceCtx, "POST", http2.URL+key+"/approval", bytes.NewReader(body))
+		if err != nil {
+			contender <- err
+			return
+		}
+		req.Header.Set("Authorization", "Bearer fixture")
+		req.Header.Set("Idempotency-Key", "competing-approval")
+		res, err := http2.Client().Do(req)
+		if err != nil {
+			contender <- err
+			return
+		}
+		res.Body.Close()
+		if res.StatusCode != 409 {
+			contender <- fmt.Errorf("competing approval: got %d, want 409", res.StatusCode)
+			return
+		}
+		contender <- nil
+	}()
+	v = request(http1, "POST", key+"/approval", "approval", approval, 200)
+	if err := <-contender; err != nil {
+		t.Fatal(err)
+	}
+	if v.Step.Kind != "complete" {
+		t.Fatal(v)
+	}
+	http1.Close()
 	v = request(http2, "POST", key+"/approval", "approval", approval, 200)
 	if v.Step.Kind != "complete" {
 		t.Fatal(v)

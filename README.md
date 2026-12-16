@@ -20,7 +20,7 @@ Build and run the same-origin web demo:
     export ONRUNE_TOKENS='{"replace-with-at-least-32-random-characters":{"tenant":"demo","user":"operator","admin":true}}'
     go run ./cmd/onrune-server -demo -web web/dist
 
-Open http://127.0.0.1:8080 and enter the token (the key, not the JSON). Use a freshly generated random token for actual deployments; the snippet is for loopback only. Pass -manifest examples/data-platform.yaml to try a different vertical without editing the code. With no database configured, sessions are in memory and disappear at restart.
+Open http://127.0.0.1:8080 and enter the token (the key, not the JSON). Static tokens are accepted only in demo mode. Keep the demo on loopback and use a fresh random value. Pass -manifest examples/data-platform.yaml to try a different vertical without editing the code. With no database configured, sessions are in memory and disappear at restart.
 
 ## Persistent self-hosting
 
@@ -32,6 +32,26 @@ Set ONRUNE_DATABASE_URL to a PostgreSQL URL, then run go run ./cmd/onrune-server
     docker compose up --build -d
 
 Compose binds the app to loopback and does not expose the database port. GET /healthz checks the process; GET /readyz checks database/schema readiness when PostgreSQL is configured. Run bash scripts/compose-smoke.sh with a working Docker Engine to build, start and restart an isolated test stack; it removes only its own test volumes. Set up HTTPS on your reverse proxy before exposing any real deployment. Make a database backup and exercise restore, token rotation and pending-action reconciliation first.
+
+## Signed access tokens for self-hosting
+
+Outside `-demo`, set `ONRUNE_ACCESS_AUTH_FILE` (or pass `-access-auth`) to a JSON file. Do not set `ONRUNE_TOKENS` at the same time. This is a verifier for a trusted application backend or dedicated issuer, not an OIDC login flow or token vending endpoint. Use HTTPS and keep the signing private key outside Onrune.
+
+```json
+{
+  "issuer": "https://identity.example.com/onrune",
+  "audience": "onrune.example.com",
+  "keys": {"key-1": "<unpadded base64url of the 32 raw Ed25519 public-key bytes>"},
+  "subjects": {
+    "issuer-user-123": {"tenant": "acme", "user": "employee-42"},
+    "issuer-admin-456": {"tenant": "acme", "user": "operator-7", "admin": true}
+  }
+}
+```
+
+The issuer authenticates its users before issuing signed JWTs with header `alg: EdDSA`, `typ: at+jwt`, and configured `kid`. Supply exact `iss`, a single matching `aud`, mapped `sub`, and NumericDate `iat` and `exp` no more than 15 minutes apart. Optional `nbf` is enforced. Synchronize clocks. Request data and token claims cannot grant tenant or admin access. Preserve stable tenant/user IDs when upgrading an existing store so historical sessions can still be found.
+
+Rotate by adding the new public key under a new key ID and restarting all verifiers before issuing with it; retire the old key after its tokens expire. Remove an affected key or subject and restart all instances for early revocation. The standalone UI accepts a fresh token after reload; resume with the saved session ID. An embed host supplies a fresh token when remounting. Streams close at expiry; there is no browser refresh-token handling.
 
 ## API and client
 

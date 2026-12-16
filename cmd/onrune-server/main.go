@@ -35,6 +35,7 @@ func main() {
 	assistModel := flag.String("assist-model", "", "model for optional field suggestions")
 	assistTenant := flag.String("assist-tenant", "", "only this tenant can request model suggestions")
 	assistLocal := flag.Bool("assist-local-http", false, "allow an explicit loopback HTTP model")
+	authPath := flag.String("access-auth", os.Getenv("ONRUNE_ACCESS_AUTH_FILE"), "JSON configuration for signed access tokens")
 	flag.Parse()
 	if *probe != "" {
 		c := http.Client{Timeout: 3 * time.Second}
@@ -80,12 +81,32 @@ func main() {
 		log.Fatal(e)
 	}
 	var tokens map[string]api.Identity
-	if e = json.Unmarshal([]byte(os.Getenv("ONRUNE_TOKENS")), &tokens); e != nil || len(tokens) == 0 {
-		log.Fatal("ONRUNE_TOKENS must contain an operator-provisioned token map")
-	}
-	for k, v := range tokens {
-		if len(k) < 32 || len(k) > 512 || v.Tenant == "" || v.User == "" {
-			log.Fatal("invalid token configuration")
+	var access *api.AccessTokens
+	rawTokens := os.Getenv("ONRUNE_TOKENS")
+	if *authPath != "" {
+		if rawTokens != "" {
+			log.Fatal("configure either signed access tokens or demo tokens, not both")
+		}
+		f, err := os.Open(*authPath)
+		if err != nil {
+			log.Fatal("cannot open signed access configuration")
+		}
+		access, err = api.LoadAccessTokens(f)
+		f.Close()
+		if err != nil {
+			log.Fatal(err)
+		}
+	} else {
+		if !*sim {
+			log.Fatal("signed access configuration required outside demo mode")
+		}
+		if e = json.Unmarshal([]byte(rawTokens), &tokens); e != nil || len(tokens) == 0 {
+			log.Fatal("ONRUNE_TOKENS must contain an operator-provisioned demo token map")
+		}
+		for k, v := range tokens {
+			if len(k) < 32 || len(k) > 512 || v.Tenant == "" || v.User == "" {
+				log.Fatal("invalid demo token configuration")
+			}
 		}
 	}
 	h := sha256.New()
@@ -159,7 +180,7 @@ func main() {
 		assistance = &api.Assistance{Tenant: *assistTenant, Provider: p}
 	}
 
-	apiHandler := (&api.Server{Store: store, Assistance: assistance, Ready: ready, Projects: map[string]api.Project{"default": {Tenant: *tenant, Runtime: rt, Revision: hex.EncodeToString(h.Sum(nil)), Simulation: *sim}}, Tokens: tokens}).Handler()
+	apiHandler := (&api.Server{Store: store, Assistance: assistance, Ready: ready, Projects: map[string]api.Project{"default": {Tenant: *tenant, Runtime: rt, Revision: hex.EncodeToString(h.Sum(nil)), Simulation: *sim}}, Tokens: tokens, Access: access}).Handler()
 	routes := http.NewServeMux()
 	routes.Handle("/v1/", apiHandler)
 	routes.Handle("/healthz", apiHandler)

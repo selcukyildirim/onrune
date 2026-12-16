@@ -30,7 +30,8 @@ type Server struct {
 	Ready      func(context.Context) error
 	Store      Store
 	Projects   map[string]Project
-	Tokens     map[string]Identity
+	Tokens     map[string]Identity // Demo credentials only.
+	Access     *AccessTokens
 	streams    atomic.Int32
 }
 type view struct {
@@ -93,22 +94,37 @@ func (s *Server) secure(f func(http.ResponseWriter, *http.Request, Identity)) ht
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok || len(token) > 512 {
+		headers := r.Header.Values("Authorization")
+		if len(headers) != 1 {
 			fail(w, 401, "unauthorized")
 			return
 		}
-		a := sha256.Sum256([]byte(token))
+		token, ok := strings.CutPrefix(headers[0], "Bearer ")
+		if !ok || token == "" || len(token) > maxBearerSize {
+			fail(w, 401, "unauthorized")
+			return
+		}
 		var who Identity
-		for k, v := range s.Tokens {
-			b := sha256.Sum256([]byte(k))
-			if subtle.ConstantTimeCompare(a[:], b[:]) == 1 {
-				who = v
+		var expiry time.Time
+		if s.Access != nil {
+			who, expiry = s.Access.verify(token)
+		} else if len(token) <= 512 {
+			a := sha256.Sum256([]byte(token))
+			for k, v := range s.Tokens {
+				b := sha256.Sum256([]byte(k))
+				if subtle.ConstantTimeCompare(a[:], b[:]) == 1 {
+					who = v
+				}
 			}
 		}
-		if who.Tenant == "" || who.User == "" {
+		if who.Tenant == "" || who.User == "" || (!expiry.IsZero() && !time.Now().Before(expiry)) {
 			fail(w, 401, "unauthorized")
 			return
+		}
+		if !expiry.IsZero() && r.Pattern == "GET /v1/sessions/{id}/events" {
+			ctx, cancel := context.WithDeadline(r.Context(), expiry)
+			defer cancel()
+			r = r.WithContext(ctx)
 		}
 		f(w, r, who)
 	}
@@ -398,7 +414,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, id Identity) {
 	if v == nil {
 		return
 	}
-	f, ok := w.(http.Flusher)
+	_, ok := w.(http.Flusher)
 	if !ok {
 		fail(w, 500, "stream unsupported")
 		return
@@ -408,6 +424,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, id Identity) {
 	w.WriteHeader(200)
 	last := int64(0)
 	emit := func(v *State) bool {
+		if r.Context().Err() != nil {
+			return false
+		}
 		x, e := s.snapshot(r.Context(), v, id)
 		if e != nil {
 			return false
@@ -416,12 +435,21 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, id Identity) {
 		if e != nil {
 			return false
 		}
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Second))
+		deadline := time.Now().Add(5 * time.Second)
+		if cutoff, ok := r.Context().Deadline(); ok && cutoff.Before(deadline) {
+			deadline = cutoff
+		}
+		controller := http.NewResponseController(w)
+		_ = controller.SetWriteDeadline(deadline)
 		_, e = fmt.Fprintf(w, "id: %d\nevent: session\ndata: %s\n\n", v.Version, b)
 		if e != nil {
 			return false
 		}
-		f.Flush()
+		if controller.Flush() != nil {
+			return false
+		}
+		// Leave time for net/http to finish the response at token expiry.
+		_ = controller.SetWriteDeadline(time.Time{})
 		last = v.Version
 		return true
 	}
