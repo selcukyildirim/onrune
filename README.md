@@ -51,7 +51,7 @@ Outside `-demo`, set `ONRUNE_ACCESS_AUTH_FILE` (or pass `-access-auth`) to a JSO
 
 The issuer authenticates its users before issuing signed JWTs with header `alg: EdDSA`, `typ: at+jwt`, and configured `kid`. Supply exact `iss`, a single matching `aud`, mapped `sub`, and NumericDate `iat` and `exp` no more than 15 minutes apart. Optional `nbf` is enforced. Synchronize clocks. Request data and token claims cannot grant tenant or admin access. Preserve stable tenant/user IDs when upgrading an existing store so historical sessions can still be found.
 
-Rotate by adding the new public key under a new key ID and restarting all verifiers before issuing with it; retire the old key after its tokens expire. Remove an affected key or subject and restart all instances for early revocation. The standalone UI accepts a fresh token after reload; resume with the saved session ID. An embed host supplies a fresh token when remounting. Streams close at expiry; there is no browser refresh-token handling.
+Rotate by adding the new public key under a new key ID and restarting all verifiers before issuing with it; retire the old key after its tokens expire. Remove an affected key or subject and restart all instances for early revocation. Streams close at expiry. Enter a fresh access token in the UI to reopen the current session without reloading. A different user cannot resume it. No interrupted action is replayed; review current state and any pending operation before acting. The browser never holds a refresh token.
 
 ## API and client
 
@@ -64,6 +64,8 @@ Embed under the same origin (use a reverse proxy if the app is hosted separately
     import { mountOnrune } from '/onrune-sdk.js'
     const widget = mountOnrune(document.querySelector('#onboarding'), { token })
     // widget.destroy() removes the iframe.
+
+To reconnect an embed without remounting, pass an `onAuthRequired` callback that fetches a fresh access token from your own authenticated backend and calls `widget.setToken(newToken)`. Keep issuer failures visible in your host app. The widget validates the replacement and reopens only a session that the new credential can access.
 
 The SDK uses origin- and frame-checked messaging and keeps credentials out of URLs and storage. Do not embed on an origin that runs untrusted scripts.
 
@@ -114,7 +116,7 @@ In Studio, enter the session ID and its actor identity (not a token), inspect th
     (cd web && npm ci && npm test && npm run build)
     (cd site && npm ci && npm run build)
 
-Set ONRUNE_TEST_DATABASE_URL to a disposable database to run the PostgreSQL test. The optional scripts/browser-smoke.mjs requires Playwright with Chromium and a disposable demo admin token via ONRUNE_TEST_TOKEN. Use ONRUNE_TEST_ORIGIN for a non-default origin. GitHub Pages builds only the static Astro/Starlight docs; after explicitly enabling Pages on an authorized repository, run the manual workflow from main. It never publishes the backend. See [DEVELOPMENT.md](DEVELOPMENT.md) for gates and [SECURITY.md](SECURITY.md) for operational limits.
+Set ONRUNE_TEST_DATABASE_URL to a disposable database to run the PostgreSQL test. The optional scripts/browser-smoke.mjs requires Playwright with Chromium and a disposable demo admin token via ONRUNE_TEST_TOKEN. Use ONRUNE_TEST_ORIGIN for a non-default origin. After building the web app, run `node scripts/browser-reauth-smoke.mjs` with Playwright installed (or set `PLAYWRIGHT_MODULE` to its module path); this uses an isolated mock HTTP API. GitHub Pages builds only the static Astro/Starlight docs; after explicitly enabling Pages on an authorized repository, run the manual workflow from main. It never publishes the backend. See [DEVELOPMENT.md](DEVELOPMENT.md) for gates and [SECURITY.md](SECURITY.md) for operational limits.
 
 ## License
 

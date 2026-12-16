@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {ref,shallowRef,watch,onMounted,onUnmounted} from 'vue'
-import {Client,type Projects,type Proposal,type Session} from './client'
+import {APIError,Client,type Projects,type Proposal,type Session} from './client'
 import Renderer from './Renderer.vue'
 import FieldAssist from './FieldAssist.vue'
 const token=ref(''), projects=ref<Projects>({}), project=ref(''), goal=ref(''),resume=ref('')
@@ -8,6 +8,8 @@ const state=ref<Session>(),issue=ref(''), busy=ref(false), streamMessage=ref('')
 const proposal=ref<Proposal>()
 const studio=ref(false), manifest=ref(''), validation=ref(''), normalized=ref(''), openapi=ref(''), candidates=ref<{id:string,method:string,path:string}[]>([])
 const client=shallowRef<Client>();let stream:AbortController|undefined
+let resumeAfterAuth:string|undefined, pendingExpiry=false
+const embedded=window.parent!==window&&location.hash==='#embed'
 type Recovery={id:string,version:number,status:string,action?:string,operation_id?:string}
 const recoveryID=ref(''),recoveryActor=ref(''),recovery=ref<Recovery>()
 watch([recoveryID,recoveryActor],()=>recovery.value=undefined)
@@ -26,17 +28,56 @@ watch(project,p=>goal.value=projects.value[p]?.goals[0]??'')
 function apply(s:Session){if(state.value?.id===s.id&&state.value.version>=s.version)return
  proposal.value=undefined;state.value=s;entries.value=[...entries.value,s.ui[0]?.label??'Session updated'].slice(-20)
 }
+function expire(){
+ if(!client.value)return
+ if(busy.value){pendingExpiry=true;return}
+ pendingExpiry=false;stream?.abort();resumeAfterAuth=state.value?.id
+ client.value=undefined;projects.value={};project.value='';goal.value='';resume.value=''
+ proposal.value=undefined;state.value=undefined;entries.value=[]
+ studio.value=false;manifest.value='';validation.value='';normalized.value='';openapi.value='';candidates.value=[]
+ recoveryID.value='';recoveryActor.value='';recovery.value=undefined
+ streamMessage.value='';issue.value='Session access expired. Connect with a fresh token.'
+ if(embedded)window.parent.postMessage({type:'onrune:auth-required'},location.origin)
+}
 async function watchSession(id:string){
  stream?.abort();streamMessage.value='';const controller=new AbortController();stream=controller
- try{while(!controller.signal.aborted&&client.value){
-  await client.value.events(id,controller.signal,apply)
+ const active=client.value
+ try{while(!controller.signal.aborted&&active&&active===client.value){
+  await active.events(id,controller.signal,apply)
   if(!controller.signal.aborted)await new Promise(r=>setTimeout(r,300))
- }}catch{if(!controller.signal.aborted)streamMessage.value='Live updates disconnected. Use Refresh.'}
+ }}catch(e){
+  if(controller.signal.aborted||client.value!==active)return
+  if(e instanceof APIError&&e.status===401)expire()
+  else streamMessage.value='Live updates disconnected. Use Refresh.'
+ }
 }
-async function job(task:()=>Promise<void>){if(busy.value)return;busy.value=true;issue.value='';try{await task()}catch(e){issue.value=(e as Error).message}finally{busy.value=false}}
+async function job(task:()=>Promise<void>){
+ if(busy.value)return
+ busy.value=true;issue.value=''
+ try{await task()}
+ catch(e){
+  if(client.value&&e instanceof APIError&&e.status===401)pendingExpiry=true
+  else {
+   issue.value=e instanceof Error?e.message:'Request failed'
+   if(embedded&&!client.value)window.parent.postMessage({type:'onrune:auth-rejected'},location.origin)
+  }
+ }finally{busy.value=false;if(pendingExpiry)expire()}
+}
 function connect(){return job(async()=>{
- const next=new Client(token.value);const list=await next.request<Projects>('/projects');stream?.abort()
- proposal.value=undefined;state.value=undefined;entries.value=[];client.value=next;projects.value=list;project.value=Object.keys(list)[0]??'';goal.value=list[project.value]?.goals[0]??'';token.value=''
+ const next=new Client(token.value);token.value=''
+ const list=await next.request<Projects>('/projects')
+ let restored:Session|undefined
+ if(resumeAfterAuth){
+  try{restored=await next.request<Session>('/sessions/'+encodeURIComponent(resumeAfterAuth))}
+  catch(e){
+   if(!(e instanceof APIError)||e.status!==404)throw e
+   issue.value='The previous session is not available with this credential.'
+  }
+ }
+ resumeAfterAuth=undefined;stream?.abort()
+ proposal.value=undefined;state.value=undefined;entries.value=[];client.value=next;projects.value=list
+ project.value=restored?.project??Object.keys(list)[0]??'';goal.value=list[project.value]?.goals[0]??''
+ if(restored){apply(restored);void watchSession(restored.id)}
 })}
 function open(existing=false){return job(async()=>{
  if(!client.value)return
@@ -66,8 +107,8 @@ function refresh(){return job(async()=>{if(client.value&&state.value){const id=s
 function check(){return job(async()=>{validation.value='';normalized.value='';if(client.value){const r=await client.value.request<{goals:string[],manifest:unknown}>('/studio/validate',{manifest:manifest.value});validation.value='Validated goals: '+r.goals.join(', ');normalized.value=JSON.stringify(r.manifest,null,2)}})}
 function discover(){return job(async()=>{if(client.value){const r=await client.value.request<{candidates:typeof candidates.value}>('/studio/openapi',{document:openapi.value});candidates.value=r.candidates}})}
 function exportDraft(){const a=document.createElement('a');const u=URL.createObjectURL(new Blob([normalized.value],{type:'application/json'}));a.href=u;a.download='onrune-manifest.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
-function embed(e:MessageEvent){if(e.origin!==location.origin||e.source!==window.parent||e.data?.type!=='onrune:connect'||typeof e.data.token!=='string'||client.value)return;token.value=e.data.token;void connect()}
-onMounted(()=>{if(window.parent!==window&&location.hash==='#embed'){window.addEventListener('message',embed);window.parent.postMessage({type:'onrune:ready'},location.origin)}})
+function embed(e:MessageEvent){if(e.origin!==location.origin||e.source!==window.parent||e.data?.type!=='onrune:connect'||typeof e.data.token!=='string'||client.value||busy.value)return;token.value=e.data.token;void connect()}
+onMounted(()=>{if(embedded){window.addEventListener('message',embed);window.parent.postMessage({type:'onrune:ready'},location.origin)}})
 onUnmounted(()=>{stream?.abort();window.removeEventListener('message',embed)})
 </script>
 <template>

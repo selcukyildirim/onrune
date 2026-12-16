@@ -17,9 +17,9 @@ Baseline: inspected AGENTS.md and README.md, pinned the original GitHub commit, 
 
 ## Pending production gates
 
-- Enable and verify CI on the target private repository, build/run the container on the target host and verify an authorized Pages deployment. Do not change repository visibility without owner approval.
+- Enable and verify CI on the target private repository and build/run the container on the target host. GitHub Pages publication is paused and is not an active release gate; leave Pages settings and repository visibility unchanged.
 - Run disaster recovery and egress policy exercises in the target deployment. The local PostgreSQL fixture now covers competing approvals across two independently pooled API instances. An interrupted real write is intentionally held for operator review. The operator can now verify a durable receipt for a provisioned REST binding. No automatic reconciliation worker or reset-and-retry path is implemented.
-- Validate the signed access-token contract with the deployment’s real issuer and rehearse rotation. Static bearer tokens are demo-only. OIDC discovery, browser login/refresh, dynamic revocation, per-project role editor and cross-origin embed are not implemented.
+- Validate the signed access-token contract with the deployment’s real issuer and rehearse rotation. Static bearer tokens are demo-only. OIDC discovery, built-in browser login and refresh-token exchange, dynamic revocation, per-project role editor and cross-origin embed are not implemented.
 - Proof against each real provider: non-idempotent timeout, stale/read-after-write result, actual permissions and verified mock/real contract. Current adapters are intentionally scoped to JSON POST and structured MCP tools; no MCP compatibility certification.
 - Use a paid pilot or production-equivalent test before calling the platform production-ready. An optional field-suggestion provider is shipped; the deterministic interaction still works without a model. A2UI/AG-UI adapters are not included.
 
@@ -53,3 +53,8 @@ GitHub Actions: the first full [branch run](https://github.com/selcukyildirim/on
 - Local synthetic issuer coverage includes invalid signatures/algorithm, incorrect issuer/audience, invalid lifetimes, tenant isolation, forged admin claims, legitimate mapped admin, and expiration on an open SSE connection.
 - The PostgreSQL race suite passed with two separately pooled API instances. Five repeated overlap tests each rejected a competing approval while the first write was in flight, and replay after reconnect did not invoke a second write.
 - A disposable clean-shutdown PostgreSQL 17.12 copy reopened on a new port with matching session and transition records, including pending transitions. This is an offline local restore exercise, not a validation of the target backup service, point-in-time recovery, or production recovery time.
+
+## Client reauthentication
+
+- On a 401 the Vue app stops live updates and clears displayed session/Studio data. A fresh credential can reload the prior session through an authorized GET; mutations and approvals are never automatically replayed. The same-origin SDK lets a host supply a replacement access token without remounting.
+- Mobile Chromium with a disposable mock API verified a rejected approval is not replayed after reauthentication, the session survives, rejected replacement tokens can be replaced, and a different identity cannot recover the old session.
