@@ -83,3 +83,28 @@ GitHub Actions: the first full [branch run](https://github.com/selcukyildirim/on
 - Added an opt-in, tenant-admin endpoint backed by a bounded PostgreSQL read-only transaction. It returns aggregate counts only and does not mutate sessions, transition logs, releases, or provider state.
 - Pending, failed, paused, unresolved, inconsistent-audit, missing-revision, unfinished, invalid-output and oversized cases are protected. A verified goal requires recorded producers and typed outputs. The index supports tenant/age ordering; queries are capped, time-bounded and concurrency-limited.
 - Automatic cleanup, erasure requests, audit lifecycle and backup retention policy still require an explicit policy and are not implemented.
+
+
+## Signed container release gate
+
+- CI now calls the signed-profile smoke in addition to the demo smoke. It starts a
+  disposable PostgreSQL service in an isolated project, applies migrations as the
+  schema owner, and serves with the limited runtime role. Checks cover missing,
+  expired and cross-tenant credentials, an SSE update on an open connection, and
+  resuming a persisted session after restarting the app. No external provider runs.
+- Compose v5.8.1 configuration validation passed. The smoke client passed against
+  the native non-demo server and fresh PostgreSQL 17.12 with distinct owner and
+  runtime roles; Go vet and race-enabled tests also passed. The Docker socket
+  was inaccessible here, so this is not evidence that the containers boot.
+- **Target staging acceptance remains open.** Record the source SHA, deployed
+  image digest and schema version. Using the intended issuer and reverse proxy,
+  verify a real signed session and live SSE delivery through HTTPS, then repeat
+  after app restart. Check readiness with least-privilege grants (including any
+  enabled optional features), run the target backup/restore procedure, and verify
+  monitoring and egress controls. Keep secrets and tenant data out of test evidence.
+- For the first approved sandbox REST binding, verify that approval precedes a write,
+  the output comes from a separate read-back, a committed write with a lost response
+  stays in review, and an authorized read-only reconciliation resolves the same
+  operation. Count exactly one write downstream after retry and restart. Record real
+  sandbox evidence separately from local fixtures; an untested provider is not ready
+  for live use. No Pages rollout is part of these gates.

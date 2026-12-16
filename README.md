@@ -58,6 +58,22 @@ After migration, as the schema owner, grant the runtime role the following privi
 Then start the app and wait until the schema and runtime grants pass readiness:
 
     docker compose -f compose.production.yaml up --build --wait onrune
+
+This base profile does not activate external integrations, retention preview or metrics.
+For an operator overlay that enables `-retention-report`, also grant
+`SELECT ON public.onrune_transitions` to the runtime role after migrating to
+version 3 (adjust the schema as appropriate). The base profile does not need
+that additional grant. Do not resolve a readiness failure by granting the
+runtime role schema ownership.
+
+On a machine with a local Docker Engine, Compose, Python 3 and OpenSSL, run
+`bash scripts/compose-signed-smoke.sh` from the exact revision under test. It
+creates a disposable PostgreSQL database, generates a local signing key that
+is never mounted in the container, and tests unauthorized/expired access,
+tenant isolation, SSE delivery and session resume after restarting Onrune.
+It uses a unique Compose project and a loopback-only port (18084 by default;
+override with `ONRUNE_SIGNED_SMOKE_PORT`). `--config-only` checks configuration
+without starting a stack and is not a smoke-test pass.
     curl --fail http://127.0.0.1:8080/readyz
 
 Terminate HTTPS before forwarding to the loopback listener and disable buffering for SSE in that proxy. Configure integrations explicitly before permitting external actions. Keep runtime and migration roles separate, and rehearse backup/restore and token rotation on staging before exposing the service.

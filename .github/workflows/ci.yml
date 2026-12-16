@@ -35,11 +35,7 @@ jobs:
         working-directory: web
       - run: npm ci && npm run build
         working-directory: site
-      - name: Validate signed deployment configuration
-        run: docker compose -f compose.production.yaml --profile migration config --quiet
-        env:
-          ONRUNE_MANIFEST_FILE: ./examples/data-platform.yaml
-          ONRUNE_AUTH_FILE: ./test-auth.json
-          ONRUNE_MIGRATION_DSN_FILE: ./test-migration.dsn
-          ONRUNE_RUNTIME_DSN_FILE: ./test-runtime.dsn
-      - run: bash scripts/compose-smoke.sh
+      - name: Smoke test simulation containers
+        run: bash scripts/compose-smoke.sh
+      - name: Smoke test signed deployment containers
+        run: bash scripts/compose-signed-smoke.sh
