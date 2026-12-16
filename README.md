@@ -149,6 +149,15 @@ Do not echo an unverified request or report committed before the write is durabl
 
 In Studio, enter the session ID and its actor identity (not a token), inspect the operation, and verify the original receipt. This is restricted to an administrator from the same tenant. A still-pending operation is eligible after one minute to let the original request finish. Operators can also GET /v1/studio/sessions/{id}/reconciliation?actor=ACTOR and POST the same path with actor, version and operation_id plus an Idempotency-Key. Result status is recorded in the session document; output facts are not returned by Studio.
 
+
+## Operational metrics
+
+Scraping is off by default. Generate a separate random 32-byte hex token (for example with `openssl rand -hex 32`), write it to a restricted file readable by the server, and set `ONRUNE_METRICS_TOKEN_FILE` to that path. Use a read-only secret mount in Docker. The scraper sends `Authorization: Bearer TOKEN` to `GET /metrics` over the private network or HTTPS. Do not reuse application, integration, or demo credentials. A normal user or Studio admin token is not a metrics credential.
+
+The endpoint uses [Prometheus text exposition](https://prometheus.io/docs/instrumenting/exposition_formats/) and only fixed operation groups, status classes and outcome labels. It never exports tokens, URLs, session IDs, tenant identifiers, prompts, or answers. Counters reset on restart; the database audit remains authoritative. An action is counted as verified only when verified output was saved by the state store. A failed verification or final save increments the review counter; a process crash can interrupt in-memory measurements.
+
+For a pilot, start with `increase(onrune_action_results_total{result="needs_review"}[5m]) > 0` and monitor failed readiness checks separately. Use the latency histogram for interactive routes, not SSE: the `stream` group measures connection lifetime. Configure and test scrape/alert delivery in your actual monitoring environment.
+
 ## Verification and deployment
 
     go vet ./...

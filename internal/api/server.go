@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"onrune/internal/engine"
 	"onrune/internal/integration"
+	"onrune/internal/telemetry"
 	"regexp"
 	"strconv"
 	"strings"
@@ -30,6 +31,7 @@ type Server struct {
 	Ready      func(context.Context) error
 	Store      Store
 	Releases   *Releases
+	Metrics    *telemetry.Metrics
 	Projects   map[string]Project
 	Tokens     map[string]Identity // Demo credentials only.
 	Access     *AccessTokens
@@ -427,6 +429,7 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request, id Identity, op 
 		return
 	}
 	if v.Pending {
+		s.Metrics.Action(telemetry.Attempted)
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 25*time.Second)
 		e := p.Runtime.Run(ctx, v.Session, inv, engine.Approval{Bound: q.Approval})
 		cancel()
@@ -439,8 +442,14 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request, id Identity, op 
 		finalize, stop := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 		defer stop()
 		if e := s.Store.Save(finalize, id, v, old+1); e != nil {
+			s.Metrics.Action(telemetry.Review)
 			fail(w, 503, "outcome pending operator review")
 			return
+		}
+		if v.Failed {
+			s.Metrics.Action(telemetry.Review)
+		} else {
+			s.Metrics.Action(telemetry.Verified)
 		}
 	}
 	s.write(w, r, id, v)

@@ -200,8 +200,16 @@ func main() {
 		}
 	}
 
-	apiHandler := (&api.Server{Store: store, Releases: studioReleases, Assistance: assistance, Ready: ready, Projects: map[string]api.Project{"default": {Tenant: *tenant, Runtime: rt, Revision: hex.EncodeToString(h.Sum(nil)), Simulation: *sim}}, Tokens: tokens, Access: access}).Handler()
+	metrics, err := loadMetrics(os.Getenv("ONRUNE_METRICS_TOKEN_FILE"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	apiHandler := (&api.Server{Metrics: metrics, Store: store, Releases: studioReleases, Assistance: assistance, Ready: ready, Projects: map[string]api.Project{"default": {Tenant: *tenant, Runtime: rt, Revision: hex.EncodeToString(h.Sum(nil)), Simulation: *sim}}, Tokens: tokens, Access: access}).Handler()
+	apiHandler = metrics.Observe(apiHandler)
 	routes := http.NewServeMux()
+	if metrics != nil {
+		routes.Handle("GET /metrics", metrics)
+	}
 	routes.Handle("/v1/", apiHandler)
 	routes.Handle("/healthz", apiHandler)
 	routes.Handle("/readyz", apiHandler)

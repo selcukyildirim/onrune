@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"onrune/internal/engine"
+	"onrune/internal/telemetry"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -120,8 +122,10 @@ func TestUnknownOutcomeNeverRetried(t *testing.T) {
 	m := engine.Manifest{Product: "Synthetic", Goals: map[string][]string{"ready": {"result"}},
 		Capabilities: []engine.Capability{{ID: "write", Produces: []string{"result"}, Approval: true}}}
 	adapter := &lostReply{}
+	metricsToken := strings.Repeat("a", 64)
+	metrics := telemetry.New(metricsToken)
 	rt := engine.Runtime{Manifest: m, Policy: engine.Allowlist{"write": true}, Executor: adapter, Verifier: adapter}
-	s := httptest.NewServer((&Server{Store: NewMemory(), Projects: map[string]Project{"default": {Runtime: rt}}, Tokens: map[string]Identity{"own": {"a", "u", false}}}).Handler())
+	s := httptest.NewServer((&Server{Metrics: metrics, Store: NewMemory(), Projects: map[string]Project{"default": {Runtime: rt}}, Tokens: map[string]Identity{"own": {"a", "u", false}}}).Handler())
 	defer s.Close()
 	v := call(t, s, "own", "POST", "/v1/sessions", "new", `{"project":"default","goal":"ready"}`, 200)
 	path := "/v1/sessions/" + v.ID + "/approval"
@@ -135,6 +139,19 @@ func TestUnknownOutcomeNeverRetried(t *testing.T) {
 		t.Fatal(v, adapter.n.Load())
 	}
 	call(t, s, "own", "POST", path, "another", body, 409)
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	req.Header.Set("Authorization", "Bearer "+metricsToken)
+	out := httptest.NewRecorder()
+	metrics.ServeHTTP(out, req)
+	samples, err := io.ReadAll(out.Result().Body)
+	if err != nil || out.Code != 200 {
+		t.Fatal("could not read metrics")
+	}
+	for _, sample := range []string{`onrune_action_results_total{result="attempted"} 1`, `onrune_action_results_total{result="needs_review"} 1`, `onrune_action_results_total{result="verified"} 0`} {
+		if !strings.Contains(string(samples), sample) {
+			t.Fatalf("missing %s", sample)
+		}
+	}
 }
 
 func TestReadinessSeparatesLiveProcessFromStore(t *testing.T) {

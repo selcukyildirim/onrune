@@ -71,3 +71,9 @@ GitHub Actions: the first full [branch run](https://github.com/selcukyildirim/on
 - Session creation pins the chosen revision and rejects stale UI selections. Existing sessions, approval requests and create retries keep the original revision across publication, rollback and restart. Keep release data with session backups.
 - Only an explicitly enabled simulation tenant can manage releases; live providers and production bindings cannot be activated through Studio. Real deployment promotion, role workflow, and collaborative draft storage remain pending.
 - Go vet and all race-enabled tests passed on disposable PostgreSQL 17.12. Two HTTP servers verified concurrent publish, stale rollback and pinned sessions after restart, including a changed server baseline. The production Vue build passed a mobile Chromium walkthrough against the real API and PostgreSQL.
+
+## Operational visibility
+
+- Added default-off Prometheus-format process metrics behind a separate bearer credential. Counts, active requests and latency use fixed groups; verified and review outcomes do not expose user, tenant, session or integration data.
+- Verified absent/wrong/duplicate credentials are rejected, SSE still flushes and accounts for active streams, and an uncertain write is counted once even with repeated approval attempts. A native server smoke verified a completed simulated action is counted as verified.
+- Deployment-specific scraping and alert routing, retention tooling, and live-provider acceptance remain open.
