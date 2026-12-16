@@ -32,8 +32,8 @@ func (s *Server) recoveryTarget(w http.ResponseWriter, r *http.Request, admin Id
 	if v == nil {
 		return Identity{}, nil, Project{}
 	}
-	p, ok := s.Projects[v.Project]
-	if !ok || p.Revision != v.Revision {
+	p, err := s.historicalProject(r.Context(), who, v.Project, v.Revision)
+	if err != nil {
 		fail(w, 409, "project revision unavailable")
 		return Identity{}, nil, Project{}
 	}

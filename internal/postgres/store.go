@@ -14,6 +14,9 @@ import (
 //go:embed 001_initial.sql
 var initial string
 
+//go:embed 002_releases.sql
+var releases string
+
 type Store struct{ Pool *pgxpool.Pool }
 
 func Open(ctx context.Context, dsn string) (*Store, error) {
@@ -42,15 +45,23 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if _, e := tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS onrune_schema (version integer PRIMARY KEY)"); e != nil {
 			return e
 		}
-		var exists bool
-		if e := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM onrune_schema WHERE version=1)").Scan(&exists); e != nil || exists {
-			return e
+		for n, migration := range []string{initial, releases} {
+			version := n + 1
+			var exists bool
+			if e := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM onrune_schema WHERE version=$1)", version).Scan(&exists); e != nil {
+				return e
+			}
+			if exists {
+				continue
+			}
+			if _, e := tx.Exec(ctx, migration); e != nil {
+				return e
+			}
+			if _, e := tx.Exec(ctx, "INSERT INTO onrune_schema VALUES ($1)", version); e != nil {
+				return e
+			}
 		}
-		if _, e := tx.Exec(ctx, initial); e != nil {
-			return e
-		}
-		_, e := tx.Exec(ctx, "INSERT INTO onrune_schema VALUES (1)")
-		return e
+		return nil
 	})
 }
 func status(v *api.State) string {

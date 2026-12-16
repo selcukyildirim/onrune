@@ -36,6 +36,7 @@ func main() {
 	assistTenant := flag.String("assist-tenant", "", "only this tenant can request model suggestions")
 	assistLocal := flag.Bool("assist-local-http", false, "allow an explicit loopback HTTP model")
 	authPath := flag.String("access-auth", os.Getenv("ONRUNE_ACCESS_AUTH_FILE"), "JSON configuration for signed access tokens")
+	releaseTenant := flag.String("studio-release-tenant", "", "enable simulated Studio releases for this tenant")
 	flag.Parse()
 	if *probe != "" {
 		c := http.Client{Timeout: 3 * time.Second}
@@ -184,7 +185,22 @@ func main() {
 		assistance = &api.Assistance{Tenant: *assistTenant, Provider: p}
 	}
 
-	apiHandler := (&api.Server{Store: store, Assistance: assistance, Ready: ready, Projects: map[string]api.Project{"default": {Tenant: *tenant, Runtime: rt, Revision: hex.EncodeToString(h.Sum(nil)), Simulation: *sim}}, Tokens: tokens, Access: access}).Handler()
+	var studioReleases *api.Releases
+	if *releaseTenant != "" {
+		db, ok := store.(*postgres.Store)
+		if !ok || !*sim || *adapterPath != "" {
+			log.Fatal("Studio releases require demo mode with PostgreSQL and no external integrations")
+		}
+		studioReleases = &api.Releases{Tenant: *releaseTenant, Store: db}
+		ready = func(ctx context.Context) error {
+			if err := db.Ready(ctx); err != nil {
+				return err
+			}
+			return db.ReleasesReady(ctx)
+		}
+	}
+
+	apiHandler := (&api.Server{Store: store, Releases: studioReleases, Assistance: assistance, Ready: ready, Projects: map[string]api.Project{"default": {Tenant: *tenant, Runtime: rt, Revision: hex.EncodeToString(h.Sum(nil)), Simulation: *sim}}, Tokens: tokens, Access: access}).Handler()
 	routes := http.NewServeMux()
 	routes.Handle("/v1/", apiHandler)
 	routes.Handle("/healthz", apiHandler)

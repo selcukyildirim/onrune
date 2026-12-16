@@ -1,0 +1,52 @@
+// Mutates only an explicitly authorized disposable simulated installation.
+import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
+const require=createRequire(import.meta.url)
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright')
+const origin=new URL(process.env.ONRUNE_TEST_ORIGIN||'http://127.0.0.1:18083')
+const token=process.env.ONRUNE_TEST_TOKEN
+assert.equal(process.env.ONRUNE_TEST_RELEASES,'1','Use only a disposable Studio release database')
+assert.equal(origin.hostname,'127.0.0.1')
+assert.ok(token,'Set the disposable demo admin token')
+
+const manifest={version:1,product:'Release test',fields:{team:{label:'New team name',type:'string'}},goals:{ready:['result']},outputs:{result:{type:'string'}},capabilities:[{id:'verify',requires:['team'],produces:['result'],approval:true}]}
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']})
+try{
+ const page=await browser.newPage({viewport:{width:390,height:844}})
+ const errors=[]
+ page.on('pageerror',e=>errors.push(e.message))
+ await page.goto(origin.href)
+ await page.getByLabel('Session access token').fill(token)
+ await page.getByRole('button',{name:'Connect',exact:true}).click()
+ await page.getByLabel('Goal',{exact:true}).selectOption('workspace_ready')
+ await page.getByRole('button',{name:'Start',exact:true}).click()
+ await page.getByLabel('Company name').waitFor()
+ await page.getByRole('button',{name:'Open Studio'}).click()
+ await page.getByLabel('Manifest draft').fill(JSON.stringify(manifest))
+ const studio=page.getByRole('region',{name:'Studio releases'})
+ await studio.getByRole('button',{name:'Load release history'}).click()
+ const running=studio.getByText(/Active revision .*Release 0/)
+ await running.waitFor()
+ const baseline=(await running.locator('code').textContent()).trim()
+ await studio.getByRole('button',{name:'Publish draft'}).click()
+ await studio.getByRole('button',{name:'Confirm publish'}).click()
+ await studio.getByText(/Simulated release published/).waitFor()
+ await page.getByLabel('Company name').waitFor()
+ await page.getByLabel('Goal',{exact:true}).selectOption('ready')
+ await page.getByRole('button',{name:'Start',exact:true}).click()
+ await page.getByLabel('New team name').waitFor()
+ await studio.getByLabel('Rollback revision').selectOption({label:baseline})
+ await studio.getByRole('button',{name:'Roll back',exact:true}).click()
+ await studio.getByRole('button',{name:'Confirm rollback'}).click()
+ await studio.getByText(/Rollback saved/).waitFor()
+ await page.getByLabel('New team name').waitFor()
+ await page.getByLabel('New team name').fill('Fixture')
+ await page.getByRole('button',{name:'Send',exact:true}).click()
+ await page.getByRole('button',{name:'Approve',exact:true}).click()
+ await page.getByText('Goal complete',{exact:true}).first().waitFor()
+ await page.getByLabel('Goal',{exact:true}).selectOption('workspace_ready')
+ await page.getByRole('button',{name:'Start',exact:true}).click()
+ await page.getByLabel('Company name').waitFor()
+ assert.deepEqual(errors,[])
+ console.log('Studio publish and rollback passed in mobile Chromium; sessions kept their revision.')
+}finally{await browser.close()}

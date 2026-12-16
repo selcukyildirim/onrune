@@ -86,7 +86,18 @@ Rotate by adding the new public key under a new key ID and restarting all verifi
 
 Authenticate with Authorization: Bearer TOKEN. The server binds tenant/user from its credential configuration; identifiers in client JSON cannot override identity. GET /v1/projects lists available goals. POST /v1/sessions takes project and goal. GET /v1/sessions/{id} resumes the view; GET /v1/sessions/{id}/events is the authenticated SSE snapshot stream. Reconnect gets the latest snapshot, not historical replay. Mutations under /v1/sessions/{id}/ use POST, a fresh Idempotency-Key per distinct intent, and the current version. Endpoints: message ({field,value}), advance, approval ({approval,accept}), goal ({goal}), pause and resume. Retry the same completed intent only with its original body/key. Unknown execution outcomes are blocked, not automatically retried.
 
-Studio is operator-only. Validate/edit/export JSON or YAML, and review operations from OpenAPI 3 JSON/YAML. It never publishes a draft or enables a discovered operation. The manifest contract and schema are in [schemas/manifest-v1.json](schemas/manifest-v1.json); runtime validation additionally rejects invalid dependency graphs. The Studio is a draft editor, not a multi-user registry.
+Studio is operator-only. Validate/edit/export JSON or YAML, and review operations from OpenAPI 3 JSON/YAML. Draft validation does not publish or enable a discovered operation. The manifest contract and schema are in [schemas/manifest-v1.json](schemas/manifest-v1.json); runtime validation additionally rejects invalid dependency graphs. Live integration manifests remain operator-managed.
+
+
+### Publish or roll back a simulated release
+
+Studio release management is **off by default**. To enable it for one tenant on a disposable simulation with PostgreSQL, run the migration command again to apply schema version 2, then use the existing demo/web launch command with `-studio-release-tenant demo`. Only an administrator of that tenant can publish. Review the draft in Studio, load release history, then explicitly confirm Publish or Roll back. Existing sessions keep their original manifest, approvals, and goals.
+
+API: GET and POST `/v1/studio/releases/{project}`. Publish with `{"operation":"publish","generation":0,"manifest":"..."}` or roll back with `{"operation":"rollback","generation":1,"revision":"..."}`. Always use the generation returned by GET; a stale generation returns 409 and the operator must review the new state. New sessions in the opted-in tenant include the `revision` reported by GET /v1/projects. A stale selection is rejected rather than silently starting on another revision. Repeating a completed create request still returns the original session.
+
+When using a restricted database role, grant SELECT and INSERT on `onrune_release_revisions` and `onrune_release_events` and SELECT, INSERT and UPDATE on `onrune_release_heads` in the configured schema. Back up all release tables with the session tables. Keep release mode and the tenant configuration in place while sessions depend on published revisions. Do not delete revision rows for active or historical sessions. Release history keeps an audit of activations and exposes the latest 25 in Studio; it is not collaborative draft management. Actual integration bindings cannot be enabled from this endpoint.
+
+To reproduce the browser smoke after building the UI, use a fresh simulated target and admin token, set `ONRUNE_TEST_RELEASES=1`, `ONRUNE_TEST_TOKEN`, and `ONRUNE_TEST_ORIGIN` (loopback port, default 18083), then run `node scripts/browser-studio-release-smoke.mjs` with Playwright installed.
 
 Embed under the same origin (use a reverse proxy if the app is hosted separately). For the supplied root deployment, pass an existing authenticated user's credential, never a shared admin token:
 

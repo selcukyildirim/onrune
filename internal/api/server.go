@@ -29,6 +29,7 @@ type Server struct {
 	Assistance *Assistance
 	Ready      func(context.Context) error
 	Store      Store
+	Releases   *Releases
 	Projects   map[string]Project
 	Tokens     map[string]Identity // Demo credentials only.
 	Access     *AccessTokens
@@ -37,6 +38,8 @@ type Server struct {
 type view struct {
 	ID         string      `json:"id"`
 	Version    int64       `json:"version"`
+	Revision   string      `json:"revision"`
+	Goals      []string    `json:"goals"`
 	Project    string      `json:"project"`
 	Goal       string      `json:"goal"`
 	Step       engine.Step `json:"step"`
@@ -77,6 +80,8 @@ func (s *Server) Handler() http.Handler {
 		reply(w, 200, map[string]string{"status": "ready"})
 	})
 	r.HandleFunc("GET /v1/projects", s.secure(s.projects))
+	r.HandleFunc("GET /v1/studio/releases/{project}", s.secure(s.releases))
+	r.HandleFunc("POST /v1/studio/releases/{project}", s.secure(s.releases))
 	r.HandleFunc("POST /v1/studio/validate", s.secure(s.validateDraft))
 	r.HandleFunc("POST /v1/studio/openapi", s.secure(s.importDraft))
 	r.HandleFunc("GET /v1/studio/sessions/{id}/reconciliation", s.secure(s.reconciliationStatus))
@@ -152,25 +157,33 @@ func digest(v any) string {
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }
-func (s *Server) projects(w http.ResponseWriter, _ *http.Request, id Identity) {
+func (s *Server) projects(w http.ResponseWriter, r *http.Request, id Identity) {
 	type info struct {
 		Product    string   `json:"product"`
 		Goals      []string `json:"goals"`
 		Simulation bool     `json:"simulation"`
+		Revision   string   `json:"revision"`
+		CanRelease bool     `json:"can_release,omitempty"`
 	}
 	a := map[string]info{}
-	for k, p := range s.Projects {
-		if p.Tenant != "" && p.Tenant != id.Tenant {
+	for k := range s.Projects {
+		p, _, err := s.activeProject(r.Context(), id, k)
+		if errors.Is(err, ErrMissing) {
 			continue
 		}
-		a[k] = info{p.Runtime.Manifest.Product, p.Runtime.Manifest.GoalNames(), p.Simulation}
+		if err != nil {
+			fail(w, 503, "release state unavailable")
+			return
+		}
+		a[k] = info{Product: p.Runtime.Manifest.Product, Goals: p.Runtime.Manifest.GoalNames(), Simulation: p.Simulation, Revision: p.Revision, CanRelease: id.Admin && s.releaseEnabled(k, id)}
 	}
 	reply(w, 200, a)
 }
 func (s *Server) create(w http.ResponseWriter, r *http.Request, id Identity) {
 	var q struct {
-		Project string `json:"project"`
-		Goal    string `json:"goal"`
+		Project  string `json:"project"`
+		Goal     string `json:"goal"`
+		Revision string `json:"revision,omitempty"`
 	}
 	if !request(w, r, &q) {
 		return
@@ -180,12 +193,37 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request, id Identity) {
 		fail(w, 400, "idempotency key required")
 		return
 	}
-	p, ok := s.Projects[q.Project]
-	if !ok || (p.Tenant != "" && p.Tenant != id.Tenant) || len(p.Runtime.Manifest.Goals[q.Goal]) == 0 {
+	sid := digest([]string{id.Tenant, id.User, k})
+	existing, err := s.Store.Get(r.Context(), id, sid)
+	if err == nil {
+		if existing.Seen["_create"] != digest(q) {
+			fail(w, 409, "creation key already used")
+			return
+		}
+		s.write(w, r, id, existing)
+		return
+	}
+	if !errors.Is(err, ErrMissing) {
+		fail(w, 503, "state unavailable")
+		return
+	}
+	p, _, err := s.activeProject(r.Context(), id, q.Project)
+	if errors.Is(err, ErrMissing) {
 		fail(w, 400, "unknown project or goal")
 		return
 	}
-	sid := digest([]string{id.Tenant, id.User, k})
+	if err != nil {
+		fail(w, 503, "release state unavailable")
+		return
+	}
+	if (q.Revision != "" || s.releaseEnabled(q.Project, id)) && q.Revision != p.Revision {
+		fail(w, 409, "project release changed; reload projects")
+		return
+	}
+	if len(p.Runtime.Manifest.Goals[q.Goal]) == 0 {
+		fail(w, 400, "unknown project or goal")
+		return
+	}
 	v := &State{ID: sid, Project: q.Project, Revision: p.Revision, Version: 1, Session: engine.NewSession(q.Goal), Seen: map[string]string{"_create": digest(q)}}
 	e := s.Store.Create(r.Context(), id, v)
 	if errors.Is(e, ErrConflict) {
@@ -224,11 +262,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request, id Identity) {
 }
 func runID(v *State) string { return v.ID + "-" + strconv.FormatInt(v.Version, 10) }
 func (s *Server) snapshot(ctx context.Context, v *State, id Identity) (view, error) {
-	p, ok := s.Projects[v.Project]
-	if !ok || p.Revision != v.Revision {
-		return view{}, errors.New("project revision unavailable")
+	p, err := s.historicalProject(ctx, id, v.Project, v.Revision)
+	if err != nil {
+		return view{}, err
 	}
-	x := view{ID: v.ID, Version: v.Version, Project: v.Project, Goal: v.Session.Goal, Simulation: p.Simulation}
+	x := view{ID: v.ID, Version: v.Version, Revision: p.Revision, Goals: p.Runtime.Manifest.GoalNames(), Project: v.Project, Goal: v.Session.Goal, Simulation: p.Simulation}
 	var e error
 	var args map[string]any
 	switch {
@@ -325,9 +363,13 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request, id Identity, op 
 		fail(w, 409, "session paused")
 		return
 	}
-	p, ok := s.Projects[v.Project]
-	if !ok || p.Revision != v.Revision {
-		fail(w, 409, "project revision unavailable")
+	p, err := s.historicalProject(r.Context(), id, v.Project, v.Revision)
+	if err != nil {
+		if errors.Is(err, ErrMissing) {
+			fail(w, 409, "project revision unavailable")
+		} else {
+			fail(w, 503, "project state unavailable")
+		}
 		return
 	}
 	old := v.Version

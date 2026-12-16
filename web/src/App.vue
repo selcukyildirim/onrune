@@ -3,9 +3,11 @@ import {ref,shallowRef,watch,onMounted,onUnmounted} from 'vue'
 import {APIError,Client,type Projects,type Proposal,type Session} from './client'
 import Renderer from './Renderer.vue'
 import FieldAssist from './FieldAssist.vue'
+import StudioRelease from './StudioRelease.vue'
 const token=ref(''), projects=ref<Projects>({}), project=ref(''), goal=ref(''),resume=ref('')
 const state=ref<Session>(),issue=ref(''), busy=ref(false), streamMessage=ref(''), entries=ref<string[]>([])
-const proposal=ref<Proposal>()
+const proposal=ref<Proposal>(), sessionGoal=ref('')
+watch(()=>state.value?.goal,g=>sessionGoal.value=g??'')
 const studio=ref(false), manifest=ref(''), validation=ref(''), normalized=ref(''), openapi=ref(''), candidates=ref<{id:string,method:string,path:string}[]>([])
 const client=shallowRef<Client>();let stream:AbortController|undefined
 let resumeAfterAuth:string|undefined, pendingExpiry=false
@@ -79,9 +81,15 @@ function connect(){return job(async()=>{
  project.value=restored?.project??Object.keys(list)[0]??'';goal.value=list[project.value]?.goals[0]??''
  if(restored){apply(restored);void watchSession(restored.id)}
 })}
+function reloadProjects(){return job(async()=>{
+ if(!client.value)return
+ projects.value=await client.value.request<Projects>('/projects')
+ if(!projects.value[project.value])project.value=Object.keys(projects.value)[0]??''
+ if(!projects.value[project.value]?.goals.includes(goal.value))goal.value=projects.value[project.value]?.goals[0]??''
+})}
 function open(existing=false){return job(async()=>{
  if(!client.value)return
- const s=existing?await client.value.request<Session>('/sessions/'+encodeURIComponent(resume.value.trim())):await client.value.request<Session>('/sessions',{project:project.value,goal:goal.value})
+ const s=existing?await client.value.request<Session>('/sessions/'+encodeURIComponent(resume.value.trim())):await client.value.request<Session>('/sessions',{project:project.value,goal:goal.value,revision:projects.value[project.value]?.revision})
  entries.value=[];state.value=undefined;apply(s);void watchSession(s.id)
 })}
 function action(op:string,data:Record<string,unknown>={}){return job(async()=>{
@@ -121,12 +129,16 @@ onUnmounted(()=>{stream?.abort();window.removeEventListener('message',embed)})
     <label for="on-project">Project</label><select id="on-project" v-model="project"><option v-for="(p,k) in projects" :key="k" :value="k">{{p.product}}</option></select>
     <label for="on-goal">Goal</label><select id="on-goal" v-model="goal"><option v-for="g in projects[project]?.goals" :key="g">{{g}}</option></select>
     <button :disabled="busy||!goal" @click="open()">Start</button>
-    <button v-if="state&&state.project===project" :disabled="busy||!goal" @click="action('goal',{goal})">Change goal</button>
+    <button :disabled="busy" @click="reloadProjects">Reload projects</button>
    </section>
    <form class="controls" @submit.prevent="open(true)"><label>Session ID<input v-model="resume" required></label><button :disabled="busy">Resume</button><button v-if="state" type="button" :disabled="busy" @click="refresh">Refresh</button></form>
    <section v-if="state" aria-label="Conversation">
     <p v-if="state.simulation" class="badge">Simulation. No external product writes.</p>
-    <details><summary>Session ID</summary><code>{{state.id}}</code></details>
+    <details><summary>Session ID</summary><code>{{state.id}}</code><p v-if="state.revision">Revision <code>{{state.revision.slice(0,12)}}</code></p></details>
+    <form v-if="state.goals?.length" @submit.prevent="action('goal',{goal:sessionGoal})">
+     <label>Session goal <select v-model="sessionGoal"><option v-for="g in state.goals" :key="g">{{g}}</option></select></label>
+     <button :disabled="busy||!sessionGoal||sessionGoal===state.goal">Change goal</button>
+    </form>
     <ol aria-label="Activity" class="history"><li v-for="(line,i) in entries" :key="i">{{line}}</li></ol>
     <Renderer v-for="(c,i) in state.ui" :key="state.id+':'+state.version+':'+i" :component="c" :busy="busy" @answer="(field,value)=>action('message',{field,value})" @advance="action('advance')" @resume="action('resume')" @approval="accept=>action('approval',{accept,approval:state?.approval})"/>
     <FieldAssist v-if="state.ui.some(c=>c.assist&&c.field)" :key="state.id+':assist:'+state.version" :busy="busy" :proposal="proposal" @suggest="suggest" @confirm="confirmSuggestion" @dismiss="proposal=undefined"/>
@@ -134,6 +146,7 @@ onUnmounted(()=>{stream?.abort();window.removeEventListener('message',embed)})
    <button @click="studio=!studio">{{studio?'Close Studio':'Open Studio'}}</button>
    <form v-if="studio" @submit.prevent="check"><h2>Agent Studio</h2><label>Manifest draft<textarea v-model="manifest" required rows="12"></textarea></label><button :disabled="busy">Validate</button><p role="status">{{validation}}</p><button v-if="normalized" type="button" @click="exportDraft">Export validated JSON</button><small> Validation does not publish your draft.</small></form>
    <form v-if="studio" @submit.prevent="discover"><label>OpenAPI draft<textarea v-model="openapi" required rows="8"></textarea></label><button :disabled="busy">List candidate operations</button><ul><li v-for="op in candidates" :key="op.id">{{op.method}} {{op.path}} · {{op.id}}</li></ul><small>Discovered operations stay disabled until an operator configures a binding.</small></form>
+   <StudioRelease v-if="studio&&project&&projects[project]?.can_release" :key="project" :client="client" :project="project" :draft="manifest" @changed="reloadProjects" @expired="expire"/>
    <section v-if="studio">
     <h2>Verify an unresolved operation</h2>
     <p>For operators only. This checks the original provider receipt and never retries a write.</p>

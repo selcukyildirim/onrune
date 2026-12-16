@@ -62,8 +62,8 @@ func (s *Server) suggest(w http.ResponseWriter, r *http.Request, id Identity) {
 	if v == nil {
 		return
 	}
-	p, ok := s.Projects[v.Project]
-	if !ok || v.Revision != p.Revision || v.Version != q.Version || v.Pending || v.Paused || v.Failed {
+	p, err := s.historicalProject(r.Context(), id, v.Project, v.Revision)
+	if err != nil || v.Version != q.Version || v.Pending || v.Paused || v.Failed {
 		fail(w, 409, "session is no longer accepting this suggestion")
 		return
 	}

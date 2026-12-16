@@ -10,7 +10,7 @@ Milestones are ordered by dependency. “Implemented” refers to source code, n
 | 4 | Generative UI | Schema-driven component projection, allowlisted Vue renderer and typed choice controls; no generated executable UI | Go snapshot/flow tests and frontend build |
 | 5 | OpenAPI/MCP | OpenAPI discovery for human review, bounded REST bridge, MCP Streamable HTTP subset, audited action boundaries and read-back | Mock HTTP read-back, denied target, mismatch, MCP negotiate/call/SSE and OpenAPI import |
 | 6 | PostgreSQL | Explicit migration, tenant/user scoped reads, transactional CAS and transition audit, durable pending marker before execution | PostgreSQL 17.12: migration twice, a second connection sees pending state, stale write and cross-user access rejected |
-| 7 | Studio/SDK | Admin draft validation, normalized JSON export, OpenAPI candidates; same-origin iframe SDK | Admin-only API test; Chromium validation, reload/resume and iframe handshake passed |
+| 7 | Studio/SDK | Admin draft validation/export, scoped simulated releases and rollback, OpenAPI candidates; same-origin iframe SDK | Admin-only API test; Chromium validation, reload/resume and iframe handshake passed |
 | 8 | Docker/Pages | Multi-stage image, Compose, CI, static Astro/Starlight docs and manual Pages workflow | Astro docs and simulator build; Docker daemon and live Pages not verified in development environment |
 
 Baseline: inspected AGENTS.md and README.md, pinned the original GitHub commit, recovered the absent CLI from the shipped starter, and ran all baseline tests before editing.
@@ -64,3 +64,10 @@ GitHub Actions: the first full [branch run](https://github.com/selcukyildirim/on
 - `compose.production.yaml` is separate from the simulation. It uses a one-shot migration profile, separate mounted PostgreSQL role credentials, loopback app ingress, a read-only filesystem, dropped capabilities, and the signed-access configuration. PostgreSQL must be provisioned separately; the app does not own migrations.
 - Compose v5.8.1 resolved the file and verified migration and runtime secrets are isolated. A production-mode native smoke on disposable PostgreSQL 17.12 verified a runtime role could not migrate, incomplete grants kept readiness at 503, signed access enforced tenant isolation, and sessions survived the application restart.
 - A Docker daemon was unavailable in the development environment (socket operations denied and daemon requires privileges); image startup has not been verified on the target host. The last inspected hosted GitHub CI job had no runner or executed steps. Do not infer billing, a workflow error, or a successful live deployment from that metadata.
+
+## Studio release management
+
+- PostgreSQL migration 2 adds immutable revisions, a per-tenant/project active pointer and an activation audit. Publish and rollback use compare-and-swap against a monotonic generation. A concurrent publisher or stale rollback cannot overwrite an unseen release.
+- Session creation pins the chosen revision and rejects stale UI selections. Existing sessions, approval requests and create retries keep the original revision across publication, rollback and restart. Keep release data with session backups.
+- Only an explicitly enabled simulation tenant can manage releases; live providers and production bindings cannot be activated through Studio. Real deployment promotion, role workflow, and collaborative draft storage remain pending.
+- Go vet and all race-enabled tests passed on disposable PostgreSQL 17.12. Two HTTP servers verified concurrent publish, stale rollback and pinned sessions after restart, including a changed server baseline. The production Vue build passed a mobile Chromium walkthrough against the real API and PostgreSQL.
