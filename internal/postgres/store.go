@@ -120,6 +120,17 @@ func (s *Store) Ready(ctx context.Context) error {
 	if e := s.Pool.QueryRow(ctx, "SELECT version FROM onrune_schema WHERE version=1").Scan(&v); e != nil {
 		return e
 	}
-	_, e := s.Pool.Exec(ctx, "SELECT 1 FROM onrune_sessions LIMIT 0")
-	return e
+	var grants bool
+	e := s.Pool.QueryRow(ctx, `SELECT
+		has_table_privilege(current_user, 'onrune_sessions', 'SELECT')
+		AND has_table_privilege(current_user, 'onrune_sessions', 'INSERT')
+		AND has_table_privilege(current_user, 'onrune_sessions', 'UPDATE')
+		AND has_table_privilege(current_user, 'onrune_transitions', 'INSERT')`).Scan(&grants)
+	if e != nil {
+		return e
+	}
+	if !grants {
+		return errors.New("state role missing required permissions")
+	}
+	return nil
 }

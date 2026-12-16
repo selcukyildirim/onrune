@@ -58,3 +58,9 @@ GitHub Actions: the first full [branch run](https://github.com/selcukyildirim/on
 
 - On a 401 the Vue app stops live updates and clears displayed session/Studio data. A fresh credential can reload the prior session through an authorized GET; mutations and approvals are never automatically replayed. The same-origin SDK lets a host supply a replacement access token without remounting.
 - Mobile Chromium with a disposable mock API verified a rejected approval is not replayed after reauthentication, the session survives, rejected replacement tokens can be replaced, and a different identity cannot recover the old session.
+
+## Signed self-hosted deployment
+
+- `compose.production.yaml` is separate from the simulation. It uses a one-shot migration profile, separate mounted PostgreSQL role credentials, loopback app ingress, a read-only filesystem, dropped capabilities, and the signed-access configuration. PostgreSQL must be provisioned separately; the app does not own migrations.
+- Compose v5.8.1 resolved the file and verified migration and runtime secrets are isolated. A production-mode native smoke on disposable PostgreSQL 17.12 verified a runtime role could not migrate, incomplete grants kept readiness at 503, signed access enforced tenant isolation, and sessions survived the application restart.
+- A Docker daemon was unavailable in the development environment (socket operations denied and daemon requires privileges); image startup has not been verified on the target host. The last inspected hosted GitHub CI job had no runner or executed steps. Do not infer billing, a workflow error, or a successful live deployment from that metadata.

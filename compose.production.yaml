@@ -1,0 +1,48 @@
+# Non-demo deployment. The operator provisions PostgreSQL and its two roles.
+services:
+  migrate:
+    build: .
+    profiles: ["migration"]
+    command: ["-migrate"]
+    environment:
+      ONRUNE_DATABASE_URL_FILE: /run/secrets/migration-dsn
+    secrets: [migration-dsn]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  onrune:
+    build: .
+    command: ["-listen","0.0.0.0:8080","-web","/app/web","-manifest","/etc/onrune/manifest.yaml"]
+    environment:
+      ONRUNE_DATABASE_URL_FILE: /run/secrets/runtime-dsn
+      ONRUNE_ACCESS_AUTH_FILE: /etc/onrune/access.json
+    secrets: [runtime-dsn]
+    volumes:
+      - type: bind
+        source: "${ONRUNE_MANIFEST_FILE:?Set the operator manifest path}"
+        target: /etc/onrune/manifest.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${ONRUNE_AUTH_FILE:?Set the access verification configuration path}"
+        target: /etc/onrune/access.json
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "127.0.0.1:${ONRUNE_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "onrune-server", "-probe", "http://127.0.0.1:8080/readyz"]
+      interval: 3s
+      timeout: 4s
+      retries: 20
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+secrets:
+  migration-dsn:
+    file: "${ONRUNE_MIGRATION_DSN_FILE:?Set the migration DSN file path}"
+  runtime-dsn:
+    file: "${ONRUNE_RUNTIME_DSN_FILE:?Set the runtime DSN file path}"

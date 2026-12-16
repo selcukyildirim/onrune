@@ -51,7 +51,11 @@ func main() {
 	}
 	var ready func(context.Context) error
 	var store api.Store = api.NewMemory()
-	if dsn := os.Getenv("ONRUNE_DATABASE_URL"); dsn != "" {
+	dsn, err := databaseURL(os.Getenv("ONRUNE_DATABASE_URL"), os.Getenv("ONRUNE_DATABASE_URL_FILE"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	if dsn != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		db, e := postgres.Open(ctx, dsn)
 		if e != nil {
@@ -69,7 +73,7 @@ func main() {
 		store = db
 		ready = db.Ready
 	} else if *migrate {
-		log.Fatal("ONRUNE_DATABASE_URL required for migrations")
+		log.Fatal("PostgreSQL connection required for migrations")
 	}
 
 	b, e := os.ReadFile(*path)

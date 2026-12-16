@@ -33,6 +33,35 @@ Set ONRUNE_DATABASE_URL to a PostgreSQL URL, then run go run ./cmd/onrune-server
 
 Compose binds the app to loopback and does not expose the database port. GET /healthz checks the process; GET /readyz checks database/schema readiness when PostgreSQL is configured. Run bash scripts/compose-smoke.sh with a working Docker Engine to build, start and restart an isolated test stack; it removes only its own test volumes. Set up HTTPS on your reverse proxy before exposing any real deployment. Make a database backup and exercise restore, token rotation and pending-action reconciliation first.
 
+### Docker Compose with signed access
+
+Use `compose.production.yaml` on a staging or production host with an existing PostgreSQL database and a TLS reverse proxy. It runs without simulation, binds only to loopback, and mounts separate connection files for migration and serving. Configure four absolute host paths:
+
+| Environment variable | File |
+|---|---|
+| `ONRUNE_MANIFEST_FILE` | Versioned onboarding manifest (JSON or YAML) |
+| `ONRUNE_AUTH_FILE` | Public issuer keys and subject map from the next section |
+| `ONRUNE_MIGRATION_DSN_FILE` | One PostgreSQL DSN for the schema owner |
+| `ONRUNE_RUNTIME_DSN_FILE` | One PostgreSQL DSN for the restricted runtime role |
+
+Both roles need database connect and schema usage. For a remote database, use `sslmode=verify-full` with a trusted CA (mount a private CA via a Compose override if needed). Docker file secrets use local mounts: keep their host directory restricted and confirm the files are readable by the image’s non-root UID 65532. Do not commit credentials or bake them into the image.
+
+    docker compose -f compose.production.yaml run --rm --build migrate
+
+After migration, as the schema owner, grant the runtime role the following privileges in your chosen schema (shown with `public`; use the same schema in both DSNs):
+
+    GRANT USAGE ON SCHEMA public TO onrune_runtime;
+    GRANT SELECT ON public.onrune_schema TO onrune_runtime;
+    GRANT SELECT, INSERT, UPDATE ON public.onrune_sessions TO onrune_runtime;
+    GRANT INSERT ON public.onrune_transitions TO onrune_runtime;
+
+Then start the app and wait until the schema and runtime grants pass readiness:
+
+    docker compose -f compose.production.yaml up --build --wait onrune
+    curl --fail http://127.0.0.1:8080/readyz
+
+Terminate HTTPS before forwarding to the loopback listener and disable buffering for SSE in that proxy. Configure integrations explicitly before permitting external actions. Keep runtime and migration roles separate, and rehearse backup/restore and token rotation on staging before exposing the service.
+
 ## Signed access tokens for self-hosting
 
 Outside `-demo`, set `ONRUNE_ACCESS_AUTH_FILE` (or pass `-access-auth`) to a JSON file. Do not set `ONRUNE_TOKENS` at the same time. This is a verifier for a trusted application backend or dedicated issuer, not an OIDC login flow or token vending endpoint. Use HTTPS and keep the signing private key outside Onrune.
