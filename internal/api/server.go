@@ -27,15 +27,17 @@ type Project struct {
 	Revision   string
 }
 type Server struct {
-	Assistance *Assistance
-	Ready      func(context.Context) error
-	Store      Store
-	Releases   *Releases
-	Metrics    *telemetry.Metrics
-	Projects   map[string]Project
-	Tokens     map[string]Identity // Demo credentials only.
-	Access     *AccessTokens
-	streams    atomic.Int32
+	Assistance       *Assistance
+	Ready            func(context.Context) error
+	Store            Store
+	Releases         *Releases
+	Retention        RetentionStore
+	retentionWorkers atomic.Int32
+	Metrics          *telemetry.Metrics
+	Projects         map[string]Project
+	Tokens           map[string]Identity // Demo credentials only.
+	Access           *AccessTokens
+	streams          atomic.Int32
 }
 type view struct {
 	ID         string      `json:"id"`
@@ -81,6 +83,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		reply(w, 200, map[string]string{"status": "ready"})
 	})
+	r.HandleFunc("GET /v1/studio/retention", s.secure(s.retentionReport))
 	r.HandleFunc("GET /v1/projects", s.secure(s.projects))
 	r.HandleFunc("GET /v1/studio/releases/{project}", s.secure(s.releases))
 	r.HandleFunc("POST /v1/studio/releases/{project}", s.secure(s.releases))

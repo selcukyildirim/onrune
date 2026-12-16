@@ -150,6 +150,15 @@ Do not echo an unverified request or report committed before the write is durabl
 In Studio, enter the session ID and its actor identity (not a token), inspect the operation, and verify the original receipt. This is restricted to an administrator from the same tenant. A still-pending operation is eligible after one minute to let the original request finish. Operators can also GET /v1/studio/sessions/{id}/reconciliation?actor=ACTOR and POST the same path with actor, version and operation_id plus an Idempotency-Key. Result status is recorded in the session document; output facts are not returned by Studio.
 
 
+
+## Retention preview
+
+This read-only feature is off by default and requires PostgreSQL. Apply migrations, including schema version 3 (the retention index; schedule this during an appropriate maintenance window on large existing tables). Grant the runtime role SELECT on `onrune_transitions` in the configured schema in addition to the normal runtime grants. Start with `-retention-report` and use an administrator credential for the tenant:
+
+    curl --fail -H "Authorization: Bearer $ONRUNE_ADMIN_TOKEN"       'http://127.0.0.1:8080/v1/studio/retention?days=90'
+
+The age is based on the last persisted update, in UTC, and accepts 30 to 3650 days (default 90). The result shows aggregate counts only for up to 100 of that tenant’s oldest sessions past the cutoff. When `truncated` is true, this is an incomplete sample, not a tenant-wide total. No session identifiers, actors, or facts are exported. Pending, unverified, paused, incomplete, missing-revision, inconsistent-audit, or oversized sessions are not candidates. An apparently complete session must still have the recorded producer and acceptable target outputs. Reports can become stale as sessions change; they are not deletion approvals. There is no deletion endpoint, retention job, or automatic expiry.
+
 ## Operational metrics
 
 Scraping is off by default. Generate a separate random 32-byte hex token (for example with `openssl rand -hex 32`), write it to a restricted file readable by the server, and set `ONRUNE_METRICS_TOKEN_FILE` to that path. Use a read-only secret mount in Docker. The scraper sends `Authorization: Bearer TOKEN` to `GET /metrics` over the private network or HTTPS. Do not reuse application, integration, or demo credentials. A normal user or Studio admin token is not a metrics credential.

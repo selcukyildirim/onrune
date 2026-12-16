@@ -76,4 +76,10 @@ GitHub Actions: the first full [branch run](https://github.com/selcukyildirim/on
 
 - Added default-off Prometheus-format process metrics behind a separate bearer credential. Counts, active requests and latency use fixed groups; verified and review outcomes do not expose user, tenant, session or integration data.
 - Verified absent/wrong/duplicate credentials are rejected, SSE still flushes and accounts for active streams, and an uncertain write is counted once even with repeated approval attempts. A native server smoke verified a completed simulated action is counted as verified.
-- Deployment-specific scraping and alert routing, retention tooling, and live-provider acceptance remain open.
+- Deployment-specific scraping and alert routing, applied retention policy, and live-provider acceptance remain open.
+
+## Read-only retention preview
+
+- Added an opt-in, tenant-admin endpoint backed by a bounded PostgreSQL read-only transaction. It returns aggregate counts only and does not mutate sessions, transition logs, releases, or provider state.
+- Pending, failed, paused, unresolved, inconsistent-audit, missing-revision, unfinished, invalid-output and oversized cases are protected. A verified goal requires recorded producers and typed outputs. The index supports tenant/age ordering; queries are capped, time-bounded and concurrency-limited.
+- Automatic cleanup, erasure requests, audit lifecycle and backup retention policy still require an explicit policy and are not implemented.

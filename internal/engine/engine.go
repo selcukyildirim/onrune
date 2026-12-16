@@ -274,6 +274,37 @@ func (m Manifest) Record(s *Session, action string, approved bool, outputs map[s
 	}
 	return fmt.Errorf("unknown action")
 }
+
+// HasVerifiedGoal is a conservative check for operator reports. A fact alone
+// is not proof: the manifest's producer and recorded output must also agree.
+func (m Manifest) HasVerifiedGoal(s *Session) bool {
+	if s == nil || len(m.Goals[s.Goal]) == 0 {
+		return false
+	}
+	verified := make(map[string]bool)
+	for _, c := range m.Capabilities {
+		if !s.Done[c.ID] {
+			continue
+		}
+		for _, out := range c.Produces {
+			value, ok := s.Facts[out]
+			if !ok || value == nil {
+				continue
+			}
+			if f, typed := m.Outputs[out]; typed && !validValue(f, value) {
+				continue
+			}
+			verified[out] = true
+		}
+	}
+	for _, out := range m.Goals[s.Goal] {
+		if !verified[out] {
+			return false
+		}
+	}
+	return true
+}
+
 func (m Manifest) GoalNames() []string {
 	a := make([]string, 0, len(m.Goals))
 	for g := range m.Goals {

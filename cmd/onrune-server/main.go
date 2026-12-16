@@ -37,6 +37,7 @@ func main() {
 	assistLocal := flag.Bool("assist-local-http", false, "allow an explicit loopback HTTP model")
 	authPath := flag.String("access-auth", os.Getenv("ONRUNE_ACCESS_AUTH_FILE"), "JSON configuration for signed access tokens")
 	releaseTenant := flag.String("studio-release-tenant", "", "enable simulated Studio releases for this tenant")
+	retentionReport := flag.Bool("retention-report", false, "enable tenant admin read-only retention preview")
 	flag.Parse()
 	if *probe != "" {
 		c := http.Client{Timeout: 3 * time.Second}
@@ -200,11 +201,27 @@ func main() {
 		}
 	}
 
+	var retention api.RetentionStore
+	if *retentionReport {
+		db, ok := store.(*postgres.Store)
+		if !ok {
+			log.Fatal("retention preview requires PostgreSQL")
+		}
+		retention = db
+		priorReady := ready
+		ready = func(ctx context.Context) error {
+			if err := priorReady(ctx); err != nil {
+				return err
+			}
+			return db.RetentionReady(ctx)
+		}
+	}
+
 	metrics, err := loadMetrics(os.Getenv("ONRUNE_METRICS_TOKEN_FILE"))
 	if err != nil {
 		log.Fatal(err)
 	}
-	apiHandler := (&api.Server{Metrics: metrics, Store: store, Releases: studioReleases, Assistance: assistance, Ready: ready, Projects: map[string]api.Project{"default": {Tenant: *tenant, Runtime: rt, Revision: hex.EncodeToString(h.Sum(nil)), Simulation: *sim}}, Tokens: tokens, Access: access}).Handler()
+	apiHandler := (&api.Server{Metrics: metrics, Store: store, Retention: retention, Releases: studioReleases, Assistance: assistance, Ready: ready, Projects: map[string]api.Project{"default": {Tenant: *tenant, Runtime: rt, Revision: hex.EncodeToString(h.Sum(nil)), Simulation: *sim}}, Tokens: tokens, Access: access}).Handler()
 	apiHandler = metrics.Observe(apiHandler)
 	routes := http.NewServeMux()
 	if metrics != nil {

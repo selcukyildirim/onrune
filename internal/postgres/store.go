@@ -17,6 +17,9 @@ var initial string
 //go:embed 002_releases.sql
 var releases string
 
+//go:embed 003_retention.sql
+var retention string
+
 type Store struct{ Pool *pgxpool.Pool }
 
 func Open(ctx context.Context, dsn string) (*Store, error) {
@@ -45,7 +48,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if _, e := tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS onrune_schema (version integer PRIMARY KEY)"); e != nil {
 			return e
 		}
-		for n, migration := range []string{initial, releases} {
+		for n, migration := range []string{initial, releases, retention} {
 			version := n + 1
 			var exists bool
 			if e := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM onrune_schema WHERE version=$1)", version).Scan(&exists); e != nil {
