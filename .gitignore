@@ -10,3 +10,12 @@ site/node_modules/
 site/dist/
 site/.astro/
 .env
+
+.env.*
+!.env.example
+*.dsn
+*.pem
+*.key
+__pycache__/
+/coverage.out
+/onrune-source-*.tar.gz

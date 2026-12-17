@@ -27,7 +27,7 @@ Dependency audit at build time: web reported zero advisories; static docs depend
 
 Go security gate: the inherited local Go 1.25.5 toolchain had reachable standard-library advisories. Raised the minimum to Go 1.26.12 and used it for local verification, Docker and CI; govulncheck found no vulnerabilities with that toolchain.
 
-GitHub Actions: the first full [branch run](https://github.com/selcukyildirim/onrune/actions/runs/49632117011) ended before starting a runner or any job step. No runner logs were available. This does not verify the Docker build or diagnose the repository's Actions setup.
+GitHub Actions: the first full candidate branch run ended before starting a runner or any job step. No runner logs were available. This does not verify the Docker build or diagnose the repository's Actions setup.
 
 ## Deployment continuation
 
@@ -108,3 +108,25 @@ GitHub Actions: the first full [branch run](https://github.com/selcukyildirim/on
   operation. Count exactly one write downstream after retry and restart. Record real
   sandbox evidence separately from local fixtures; an untested provider is not ready
   for live use. No Pages rollout is part of these gates.
+
+## Open-source source preview rehearsal
+
+- Prepared the existing Apache-2.0 license for distribution alongside a newcomer
+  quickstart, contribution and conduct guides, a private security reporting
+  policy, issue/PR templates, release notes and a publication checklist.
+- 2026-12-17: From a fresh source archive without Git metadata, verified module
+  integrity, Go vet, race-enabled tests against disposable PostgreSQL 17.12,
+  two manifest formats and both documented CLI goals. Vue install/tests/build,
+  web demo with a fresh token, and the local static docs build also passed.
+- The source snapshot secret scan found no matches. It does not cover existing
+  Git history, other refs, logs, artifacts, or the hosting account. Prefer a
+  clean snapshot over making the private development repository public.
+- npm audit found zero entries for the Vue app and six moderate entries in the
+  separate static docs dependency tree, tracing to the `css-what` chain. The
+  static build used repository-owned inputs; it does not verify safe processing
+  of untrusted content. No high or critical npm entries were reported. Resolve
+  or explicitly accept those docs-only findings before distributing a docs
+  site build; no Pages publication was performed.
+- Publication and private vulnerability reporting have not been enabled.
+  Running signed Docker containers, verifying the live issuer and integration,
+  and declaring production readiness are distinct from preparing source.

@@ -2,11 +2,21 @@
 
 **Define goals, not screens.**
 
-Apache-2.0, self-hosted onboarding from goals, typed facts, capabilities and policy. No LLM is required. Core and UI contain no product-specific flow; the example manifests are replaceable. This is a release candidate, not a production deployment.
+Onrune is a self-hosted onboarding engine. Declare what a user should achieve,
+what inputs and actions are allowed, and how to verify the result. Onrune
+chooses the next step and renders it in a conversation; no fixed wizard,
+product-specific code, or LLM is required.
+
+**Status: source preview candidate.** Local demo and native server paths have
+been tested. Container startup in the target environment and live provider
+acceptance are not yet verified.
+
+[Run locally](#run-locally) · [Self-host](#persistent-self-hosting) ·
+[Contribute](CONTRIBUTING.md) · [Change log](CHANGELOG.md) · [Security](SECURITY.md)
 
 ## Run locally
 
-Go 1.26.12+, Node 24 for the UI/site. The CLI demo makes no product API calls.
+Use Go 1.26.12 or newer. For the web UI you also need Node.js 24. The CLI demos use sample data and make no product API calls.
 
     go test ./...
     go run ./cmd/onrune validate examples/crm.json
@@ -17,10 +27,11 @@ Go 1.26.12+, Node 24 for the UI/site. The CLI demo makes no product API calls.
 Build and run the same-origin web demo:
 
     (cd web && npm ci && npm test && npm run build)
-    export ONRUNE_TOKENS='{"replace-with-at-least-32-random-characters":{"tenant":"demo","user":"operator","admin":true}}'
+    TOKEN="$(openssl rand -hex 32)"
+    export ONRUNE_TOKENS="{\"$TOKEN\":{\"tenant\":\"demo\",\"user\":\"operator\",\"admin\":true}}"
     go run ./cmd/onrune-server -demo -web web/dist
 
-Open http://127.0.0.1:8080 and enter the token (the key, not the JSON). Static tokens are accepted only in demo mode. Keep the demo on loopback and use a fresh random value. Pass -manifest examples/data-platform.yaml to try a different vertical without editing the code. With no database configured, sessions are in memory and disappear at restart.
+Open http://127.0.0.1:8080 and enter the value of `$TOKEN` (the key, not the JSON). Static tokens are accepted only in demo mode. Keep the demo on loopback and use a fresh random value. Pass -manifest examples/data-platform.yaml to try a different vertical without editing the code. With no database configured, sessions are in memory and disappear at restart.
 
 ## Persistent self-hosting
 
@@ -58,6 +69,7 @@ After migration, as the schema owner, grant the runtime role the following privi
 Then start the app and wait until the schema and runtime grants pass readiness:
 
     docker compose -f compose.production.yaml up --build --wait onrune
+    curl --fail http://127.0.0.1:8080/readyz
 
 This base profile does not activate external integrations, retention preview or metrics.
 For an operator overlay that enables `-retention-report`, also grant
@@ -74,7 +86,6 @@ tenant isolation, SSE delivery and session resume after restarting Onrune.
 It uses a unique Compose project and a loopback-only port (18084 by default;
 override with `ONRUNE_SIGNED_SMOKE_PORT`). `--config-only` checks configuration
 without starting a stack and is not a smoke-test pass.
-    curl --fail http://127.0.0.1:8080/readyz
 
 Terminate HTTPS before forwarding to the loopback listener and disable buffering for SSE in that proxy. Configure integrations explicitly before permitting external actions. Keep runtime and migration roles separate, and rehearse backup/restore and token rotation on staging before exposing the service.
 
@@ -191,6 +202,12 @@ For a pilot, start with `increase(onrune_action_results_total{result="needs_revi
     (cd site && npm ci && npm run build)
 
 Set ONRUNE_TEST_DATABASE_URL to a disposable database to run the PostgreSQL test. The optional scripts/browser-smoke.mjs requires Playwright with Chromium and a disposable demo admin token via ONRUNE_TEST_TOKEN. Use ONRUNE_TEST_ORIGIN for a non-default origin. After building the web app, run `node scripts/browser-reauth-smoke.mjs` with Playwright installed (or set `PLAYWRIGHT_MODULE` to its module path); this uses an isolated mock HTTP API. GitHub Pages builds only the static Astro/Starlight docs; after explicitly enabling Pages on an authorized repository, run the manual workflow from main. It never publishes the backend. See [DEVELOPMENT.md](DEVELOPMENT.md) for gates and [SECURITY.md](SECURITY.md) for operational limits.
+
+## Contributing and release process
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development and PR checks,
+[RELEASING.md](RELEASING.md) for reproducible release validation, and
+[CHANGELOG.md](CHANGELOG.md) for features and known limits.
 
 ## License
 
