@@ -24,7 +24,8 @@ try{
  await page.getByRole('button',{name:'Resume onboarding',exact:true}).click()
  await page.getByRole('button',{name:'Approve',exact:true}).click()
  await page.getByRole('status').filter({hasText:'Goal complete'}).waitFor()
- const session=await page.locator('details code').textContent()
+ // The disclosure contains both the session ID and a nested revision code.
+ const session=await page.getByRole('region',{name:'Conversation'}).locator('details > code').filter({hasText:/^[0-9a-f]{64}$/}).textContent()
  assert.match(session,/^[0-9a-f]{64}$/)
  await page.getByRole('button',{name:'Open Studio'}).click()
  await page.getByLabel('Manifest draft').fill('version: 1\nproduct: Smoke Test\ngoals: {ready: [result]}\noutputs: {result: {type: boolean}}\ncapabilities: [{id: begin, produces: [result]}]')

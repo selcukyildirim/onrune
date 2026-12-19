@@ -130,3 +130,21 @@ GitHub Actions: the first full candidate branch run ended before starting a runn
 - Publication and private vulnerability reporting have not been enabled.
   Running signed Docker containers, verifying the live issuer and integration,
   and declaring production readiness are distinct from preparing source.
+
+## 2026-12-19 candidate verification
+
+- Retested source candidate `b94fe157`: Go module verification, vet and race
+  suite on disposable PostgreSQL 17.12, Vue tests and build, both example
+  manifests and the two CLI demo goals passed.
+- Both checked-in smoke clients passed against native Onrune and fresh PostgreSQL
+  databases. The simulation completed and resumed after restart. The signed
+  profile used separate roles and verified expiry, tenant isolation, live SSE,
+  pause/resume and persistence across restart.
+- Mobile Chromium found an ambiguous smoke-test locator after the revision code
+  was added next to the session ID. Scoped it to the actual session ID; then
+  mobile approval/decline, Studio validation, reload/resume, SDK embed and
+  reauthentication without mutation replay passed. No product behavior changed.
+- Compose v5.8.1 validated both profiles. The full container attempts could not
+  access a Docker daemon here. The GitHub Actions [retry](https://github.com/selcukyildirim/onrune/actions/runs/50052246646/attempts/2)
+  ended without a runner or any executed steps; it is not container evidence.
+  A real Docker host, target issuer/TLS and first live integration remain unverified.
