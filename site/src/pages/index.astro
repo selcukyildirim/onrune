@@ -1,0 +1,122 @@
+---
+const base = import.meta.env.BASE_URL.replace(/\/$/, '') + '/'
+const repo = 'https://github.com/selcukyildirim/onrune'
+const scenes = [
+ { id:'goal', tag:'Choose the outcome', title:'Choose a goal, not a wizard', description:'Here, the user wants a CRM sales workspace. A different goal can take a different path through the same manifest.', alt:'Onrune project and goal picker with sales_ready selected' },
+ { id:'ask', tag:'Collect what is missing', title:'Ask only for missing information', description:'Onrune starts with the company name. The application renders this input from the manifest, not from a CRM-specific screen.', alt:'Onrune conversation requesting the company name for an example workspace' },
+ { id:'approve', tag:'Review before acting', title:'Show the action before taking it', description:'After the workspace is prepared, the user reviews the proposed pipeline action and its inputs. They can approve or decline.', alt:'Onrune approval panel listing exact inputs for the simulated pipeline action' },
+ { id:'complete', tag:'Verify the outcome', title:'Finish when the outputs are verified', description:'The demo ends with a verified simulated result. A real deployment uses the configured integration to read back the outcome.', alt:'Onrune conversation with Goal complete after a simulated approval' },
+]
+const uses = [
+ { code:'01 / SETUP', title:'Provision a workspace', text:'Ask for the information that is missing, create the workspace through a configured action, and verify it exists.' },
+ { code:'02 / INTEGRATIONS', title:'Connect a data source', text:'Collect connection details, show the changes for review, and confirm the configured service reports a working connection.' },
+ { code:'03 / ACTIVATION', title:'Prepare a team to start', text:'Set up required resources for a chosen goal. If a write cannot be confirmed, leave it for review rather than guessing.' },
+]
+---
+<!doctype html>
+<html lang="en">
+<head>
+ <meta charset="utf-8" />
+ <meta name="viewport" content="width=device-width, initial-scale=1" />
+ <meta name="description" content="Onrune turns a declared onboarding goal into guided questions, approvals, and verified outcomes. Open source and self-hosted." />
+ <meta name="color-scheme" content="light" />
+ <link rel="icon" href={base + 'favicon.svg'} />
+ <link rel="canonical" href={new URL(base, Astro.site)} />
+ <title>Onrune — Goal-driven product onboarding</title>
+</head>
+<body>
+ <a class="skip" href="#content">Skip to content</a>
+ <header>
+  <nav class="wrap nav" aria-label="Primary">
+   <a class="wordmark" href={base}><span class="mark" aria-hidden="true"><svg viewBox="0 0 28 28" fill="none"><path d="M9 22V6l10 7-10 9m0-10 10 10" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>Onrune<span class="dot">.</span></a>
+   <div class="navlinks"><a href={base+'self-hosting/'}>Docs</a><a href={base+'playground/'}>Playground</a><a href={repo}>GitHub ↗</a></div>
+  </nav>
+ </header>
+ <main id="content" data-pagefind-body>
+  <section class="hero wrap">
+   <div>
+    <p class="kicker"><span></span> OPEN SOURCE · SELF-HOSTED</p>
+    <h1>Define the goal.<br class="wide" /> Skip the wizard<span class="dot">.</span></h1>
+    <p class="lede">Tell Onrune what a user needs to achieve. It asks for what’s missing, gets approval before sensitive actions, and verifies the result before marking the goal complete.</p>
+    <div class="links"><a class="button primary" href="#demo">See the real screens <span aria-hidden="true">↓</span></a><a class="button secondary" href={base+'self-hosting/'}>Self-host Onrune <span aria-hidden="true">↗</span></a></div>
+   </div>
+   <div class="blueprint" aria-label="From user goal to verified outcome">
+    <div class="board-label"><span><i></i> HOW IT WORKS</span><span>EXAMPLE / CRM</span></div>
+    <div class="board-goal"><small>DECLARED GOAL</small><strong>Set up a sales workspace</strong></div>
+    <ol><li><b>01</b><span>Collect the missing facts</span></li><li><b>02</b><span>Review and approve actions</span></li><li><b>03</b><span>Verify the outcome</span></li></ol>
+    <div class="board-foot">No LLM required <span>Apache 2.0</span></div>
+   </div>
+  </section>
+
+  <section class="demo-wrap" id="demo" aria-labelledby="demo-title">
+   <div class="wrap">
+    <div class="section-head"><div><p class="kicker"><span></span> PRODUCT WALKTHROUGH</p><h2 id="demo-title">See a sales workspace<br class="wide"/> take shape.</h2></div><p>Actual Onrune screens, captured with sample CRM data in simulation mode. No customer data or live writes.</p></div>
+    <div class="demo" data-demo>
+     <div class="demo-tabs" role="group" aria-label="Walkthrough steps">
+      {scenes.map((scene, i) => <button type="button" data-step={i} aria-pressed={i === 0 ? 'true' : 'false'}><span>{String(i+1).padStart(2,'0')}</span>{scene.tag}</button>)}
+     </div>
+     <div class="demo-stage">
+      <div class="chrome"><span class="chrome-dot" aria-hidden="true"></span><span>ONRUNE APPLICATION</span><span class="pill">SIMULATION</span></div>
+      {scenes.map((scene, i) => <figure data-frame={i} hidden={i !== 0}><picture><source media="(max-width: 620px)" srcset={base + 'demo/' + scene.id + '-mobile.webp'} /><img src={base + 'demo/' + scene.id + '.webp'} alt={scene.alt} width="1040" height="720" loading={i === 0 ? 'eager' : 'lazy'} decoding="async" /></picture><figcaption><strong>{scene.title}</strong><span>{scene.description}</span></figcaption></figure>)}
+      <div class="demo-tools"><button type="button" class="play" data-play>▶ Play walkthrough</button><a href={base+'playground/'}>Open interactive planner <span aria-hidden="true">↗</span></a></div>
+     </div>
+    </div>
+   </div>
+  </section>
+
+  <section class="wrap use" aria-labelledby="use-title">
+   <p class="kicker"><span></span> WHERE IT FITS</p><h2 id="use-title">What would you use it for?</h2>
+   <div class="cards">{uses.map(u=><article><p>{u.code}</p><h3>{u.title}</h3><p>{u.text}</p></article>)}</div>
+  </section>
+
+  <section class="wrap deploy" aria-labelledby="deploy-title">
+   <div><p class="kicker"><span></span> RUN IT YOURSELF</p><h2 id="deploy-title">Your workflows.<br/>Your infrastructure.</h2></div>
+   <div><p>Define goals, inputs, actions and checks in a manifest. Connect approved REST or MCP operations, keep credentials on your server, and use PostgreSQL to preserve sessions after a restart.</p><p class="muted">Source preview. Test with your own identity provider and integration before using it in production. This Pages site does not run the Onrune backend.</p><a class="button secondary" href={base+'self-hosting/'}>Read the self-hosting guide ↗</a></div>
+  </section>
+ </main>
+ <footer><div class="wrap foot"><a class="wordmark" href={base}>Onrune<span class="dot">.</span></a><span>Open source under Apache 2.0.</span><a href={repo}>Source on GitHub ↗</a></div></footer>
+</body>
+</html>
+<script>
+const demo = document.querySelector<HTMLElement>('[data-demo]')
+if (demo) {
+ const steps = [...demo.querySelectorAll<HTMLButtonElement>('[data-step]')]
+ const frames = [...demo.querySelectorAll<HTMLElement>('[data-frame]')]
+ const player = demo.querySelector<HTMLButtonElement>('[data-play]')
+ let current = 0
+ let timer: number | undefined
+ const show = (index: number) => {
+  current = index
+  frames.forEach((frame,i) => frame.hidden = i !== index)
+  steps.forEach((step,i) => step.setAttribute('aria-pressed', String(i === index)))
+ }
+ const stop = () => {
+  if (timer !== undefined) window.clearInterval(timer)
+  timer = undefined
+  if(player) player.textContent = '▶ Play walkthrough'
+ }
+ steps.forEach((step,i) => step.addEventListener('click', () => { stop(); show(i) }))
+ player?.addEventListener('click', () => {
+  if (timer !== undefined) { stop(); return }
+  show(0)
+  player.textContent = 'Ⅱ Pause walkthrough'
+  timer = window.setInterval(() => {
+   if (current === frames.length - 1) { stop(); return }
+   show(current + 1)
+  }, 3500)
+ })
+ document.addEventListener('visibilitychange', () => { if(document.hidden) stop() })
+}
+</script>
+<style>
+:root{font-family:Inter,ui-sans-serif,system-ui,-apple-system,sans-serif;color:#192136;background:#fbfaf7;line-height:1.55;scroll-padding-top:1.5rem;--ink:#192136;--quiet:#515a70;--border:#dedfdc;--accent:#443ac1}
+*,*::before,*::after{box-sizing:border-box}body{margin:0}a{color:inherit}button{font:inherit}button:focus-visible,a:focus-visible{outline:3px solid #5144dd;outline-offset:4px}p,h1,h2,h3{margin:0}.wrap{width:min(1120px,calc(100% - 64px));margin-inline:auto}.skip{position:absolute;top:-5em;left:1rem;background:#fff;padding:.6rem;z-index:5}.skip:focus{top:1rem}
+header{border-bottom:1px solid var(--border);background:#fbfaf7}.nav,.foot{display:flex;justify-content:space-between;align-items:center;gap:1.25rem;min-height:72px}.wordmark{font-weight:800;letter-spacing:-.075em;font-size:1.65rem;text-decoration:none;display:inline-flex;align-items:center}.mark{width:31px;height:31px;display:grid;place-items:center;margin-right:10px;color:white;border-radius:8px;background:#34309b}.mark svg{width:22px;height:22px}.dot{color:var(--accent)}.navlinks{display:flex;gap:1.5rem;font-size:.92rem;font-weight:650}.navlinks a,.foot a{text-decoration:none}.navlinks a:hover,.foot a:hover{text-decoration:underline}
+.hero{padding:84px 0 80px;display:grid;grid-template-columns:1.28fr 1fr;gap:clamp(2rem,7vw,6rem);align-items:center}.kicker{align-items:center;color:#3c4272;display:flex;gap:9px;font-size:.72rem;letter-spacing:.14em;font-weight:800}.kicker>span{width:8px;height:8px;background:#5445d2;display:inline-block;transform:rotate(45deg);border-radius:1px;flex:none}
+h1{font-size:clamp(3rem,6.25vw,5.55rem);line-height:.99;letter-spacing:-.075em;margin:23px 0}.lede{font-size:clamp(1rem,1.5vw,1.22rem);color:var(--quiet);max-width:48ch;line-height:1.62}.links{margin-top:27px;display:flex;gap:.75rem;flex-wrap:wrap}.button{display:inline-flex;align-items:center;gap:10px;padding:.73rem 1rem;border:1px solid transparent;border-radius:8px;text-decoration:none;font-size:.93rem;font-weight:720;min-height:44px}.primary{color:white;background:#3e35ae}.primary:hover{background:#2c247e}.secondary{border-color:var(--border);background:#fff}.secondary:hover{border-color:#725ee6}
+.blueprint{background:#161b30;color:#f9f7ff;border-radius:15px;box-shadow:9px 9px 0 #e4dfff;padding:23px;min-width:0}.board-label,.board-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;font:650 .66rem/1.45 ui-monospace,monospace;letter-spacing:.075em;color:#c5c5db}.board-label i{width:7px;height:7px;background:#afa3ff;border-radius:50%;display:inline-block;margin-right:6px}.board-goal{margin-top:22px;padding:14px 16px;border:1px solid #514875;border-left:3px solid #a596ff;border-radius:7px;background:#24223e}.board-goal small,.board-goal strong{display:block}.board-goal small{font:650 .65rem/1.4 ui-monospace,monospace;letter-spacing:.1em;color:#c7baff;margin-bottom:4px}.board-goal strong{font-size:1.12rem}.blueprint ol{list-style:none;padding:0;margin:13px 0 15px}.blueprint li{border-bottom:1px solid #363c55;display:flex;align-items:center;gap:13px;padding:11px 3px;color:#e7e4f6;font-size:.91rem}.blueprint li b{color:#b8aaff;font:700 .73rem ui-monospace,monospace}
+.demo-wrap{background:#f0eef9;padding:66px 0 74px;border-block:1px solid #e2ddf5}.section-head{display:grid;grid-template-columns:1.25fr 1fr;gap:1.5rem;align-items:end;margin-bottom:24px}.section-head>p{color:var(--quiet);max-width:34ch}.section-head h2,.use h2,.deploy h2{font-size:clamp(2.3rem,4.3vw,4.05rem);line-height:1.03;letter-spacing:-.062em;margin-top:12px}.demo{display:grid;grid-template-columns:minmax(180px,245px) minmax(0,1fr);gap:16px}.demo-tabs{display:grid;gap:8px;align-content:start}.demo-tabs button{border:1px solid #dfd8f2;padding:12px;min-height:54px;text-align:left;background:#fbfaff;color:var(--ink);cursor:pointer;border-radius:8px;font-size:.88rem;font-weight:700}.demo-tabs button[aria-pressed=true]{color:#fff;background:#3e35ae;border-color:#3e35ae}.demo-tabs button span{font:700 .7rem ui-monospace,monospace;margin-right:9px;opacity:.9}.demo-stage{border:1px solid #d9d2ec;border-radius:11px;background:white;overflow:hidden;min-width:0}.chrome{background:#191d34;color:#eeecfa;display:flex;gap:9px;align-items:center;padding:11px 14px;letter-spacing:.08em;font:700 .67rem ui-monospace,monospace}.chrome-dot{width:8px;height:8px;background:#b6a8ff;border-radius:50%}.pill{margin-left:auto;padding:.24rem .42rem;background:#38345e;border-radius:4px}.demo figure{margin:0}.demo figure[hidden]{display:none}.demo img{display:block;width:100%;height:auto;aspect-ratio:1040/720;background:#f1f3fa;border-bottom:1px solid #e3dfeb}figcaption{display:grid;padding:13px 16px;gap:3px}figcaption span{color:var(--quiet);font-size:.92rem}.demo-tools{border-top:1px solid #ebe7f1;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.55rem;padding:10px 15px;color:#322794;font-size:.84rem;font-weight:720}.demo-tools a{min-height:44px;display:flex;align-items:center;gap:6px}.play{background:#f0eefc;border:1px solid #e0d9f5;border-radius:6px;color:#302783;padding:8px;min-height:44px;cursor:pointer;font-weight:760}
+.use{padding:65px 0}.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:24px}.cards article{background:white;border:1px solid var(--border);border-radius:10px;padding:19px}.cards p:first-child{font:700 .69rem ui-monospace,monospace;color:#41379b;letter-spacing:.065em}.cards h3{margin:12px 0 6px;font-size:1.15rem}.cards p:last-child,.deploy p:not(.kicker){color:var(--quiet);font-size:.94rem}.deploy{display:grid;grid-template-columns:1fr 1fr;gap:30px;border-top:1px solid var(--border);padding:44px 0 60px}.deploy .muted,.deploy .button{margin-top:12px}footer{border-top:1px solid var(--border);font-size:.85rem;color:var(--quiet)}.foot .wordmark{color:var(--ink)}
+@media(max-width:850px){.hero{gap:2rem;padding:64px 0}.wide{display:none}.demo{grid-template-columns:1fr}.demo-tabs{grid-template-columns:repeat(4,1fr)}.demo-tabs button span{display:block;margin-bottom:5px}}
+@media(max-width:620px){.wrap{width:calc(100% - 32px)}.nav{min-height:61px;gap:.7rem}.navlinks{gap:.69rem;font-size:.78rem}.wordmark{font-size:1.4rem}.mark{width:26px;height:26px;margin-right:7px}.hero,.section-head,.deploy{grid-template-columns:1fr}.hero{padding:42px 0 48px;gap:25px}.blueprint{margin-right:8px}.demo-wrap,.use{padding:46px 0}.section-head{gap:9px}.demo-tabs{grid-template-columns:repeat(2,1fr)}.demo img{aspect-ratio:390/760}.cards{grid-template-columns:1fr}.foot{padding-block:14px;min-height:unset;flex-wrap:wrap}.foot span{display:none}}
+</style>

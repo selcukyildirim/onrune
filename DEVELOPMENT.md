@@ -148,3 +148,14 @@ GitHub Actions: the first full candidate branch run ended before starting a runn
   access a Docker daemon here. The GitHub Actions [retry](https://github.com/selcukyildirim/onrune/actions/runs/50052246646/attempts/2)
   ended without a runner or any executed steps; it is not container evidence.
   A real Docker host, target issuer/TLS and first live integration remain unverified.
+
+## GitHub Pages landing refresh
+
+- The landing page explains what Onrune does, typical onboarding uses and how
+  goal selection, missing inputs, explicit approvals and verification fit together.
+- The four-step walkthrough uses actual desktop and mobile captures from the
+  example CRM in the running Go/Vue app (`c05ca5c`), with synthetic data in
+  simulation mode. It is not a live API and uses no credentials on Pages.
+- Built the site and checked manual/automatic walkthrough controls, responsive
+  screenshots, playground goal selection and self-hosting navigation in Chromium.
+  This page update does not change production or integration readiness.
